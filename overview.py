@@ -7,7 +7,7 @@ from pathlib import Path
 import json
 
 from models.result_cache import export_results
-from models.excel_output import COLUMN_HEADERS, summary_methods
+from models.excel_output import summary_methods
 from utils.config import DEFAULT_MAX_COMBINATIONS, RunConfig
 from utils.config_loader import application_dir
 
@@ -23,23 +23,12 @@ SLAVERY_LAWS = {
     'law_debt_slavery': '债务奴隶制',
     'law_colonial_slavery': '殖民地奴隶制',
 }
-# Names from the reviewed vanilla localization. Unknown future keys stay visible.
-LAW_NAMES = SLAVERY_LAWS | {
-    'law_state_religion': '国教', 'law_state_atheism': '国家无神论', 'law_industry_banned': '禁止工业',
-    'law_tenant_farmers': '佃农', 'law_commercialized_agriculture': '商品化农业',
-    'law_latifundias': '大庄园制', 'law_expanded_latifundias': '扩大大庄园制',
-    'law_right_to_associate': '组织工会权', 'law_corporatized_unions': '法团化工会',
-    'law_factory_councils': '工厂委员会', 'law_guaranteed_liberties': '保障自由',
-    'law_regulatory_bodies': '监管机构', 'law_worker_protections': '劳动者保障',
-    'law_collectivized_agriculture': '集体化农业', 'law_homesteading': '宅地法',
-    'law_peasant_proprietorship': '农民产权', 'law_multicultural': '文化多元',
-    'law_wage_subsidies': '工资补贴', 'law_old_age_pension': '养老金', 'law_censorship': '出版物审查',
-}
+RELIGIOUS_LAWS = {'law_state_religion': '国教', 'law_state_atheism': '国家无神论'}
+NOTE_THRESHOLD = 0.10
 STANDARD, WORKER, SLAVE = '标准条件', '剥削压榨', '暴力对待'
 TOBACCO_OPTIONS = {'lectors_tobacco', 'radio_stations_tobacco'}
 COLOR_SCALES = {
     SCORE: ((244, 142, 130), (255, 232, 156), (107, 193, 135)),
-    '回报率': ((245, 151, 153), (249, 247, 244), (119, 170, 220)),
 }
 
 
@@ -196,56 +185,35 @@ def tiered_scenarios(tiers):
     return baseline, result
 
 
-def describe_laws(rows):
-    notes = {}
-    for row in rows:
-        required, banned = row['法律条件']
-        parts = []
-        if row['工作条件']:
-            allowed = available_slavery_laws((required, banned))
-            excluded = SLAVERY_LAWS.keys() - allowed
-            if excluded:
-                if len(excluded) < len(allowed):
-                    parts.append('、'.join(v for k, v in SLAVERY_LAWS.items() if k in excluded) + '时禁用')
-                else:
-                    parts.append('须' + '或'.join(v for k, v in SLAVERY_LAWS.items() if k in allowed))
-        else:
-            parts.append(row['方案'])
-        bans = banned - SLAVERY_LAWS.keys()
-        clauses = [cl for cl in required if not cl <= SLAVERY_LAWS.keys()]
-        restrictions = ['须' + '或'.join(LAW_NAMES.get(k, k) for k in sorted(cl)) for cl in clauses]
-        if bans:
-            names = [v for k, v in LAW_NAMES.items() if k in bans] + sorted(bans - LAW_NAMES.keys())
-            restrictions.append('、'.join(names) + ('时禁用' if len(names) == 1 else '中任一项生效时禁用'))
-        detail = '；'.join(restrictions)
-        if bans == {'law_industry_banned'} or len(detail) > 24 or len(bans) > 2:
-            number = notes.setdefault(detail, len(notes) + 1)
-            row['法律图注'] = f'〔{number}〕{detail}'
-            if detail == '禁止工业时禁用':
-                short = '禁止工业时禁用'
-                row['法律图注'] += '。该限制适用于本行生产方式组合。'
-            elif not clauses:
-                short = f'排除 {len(bans)} 项法律'
-            elif any('law_tenant_farmers' in cl for cl in clauses):
-                short = '土地法律条件'
-            else:
-                short = '法律条件'
-            parts.append(f'{short}〔{number}〕')
-        elif detail:
-            parts.append(detail)
-        if row['工作条件']:
-            parts = parts or ['无法律限制']
-            if row['原则'] != '无原则':
-                parts.append(row['原则'])
-        if row['排名'] == '禁止工业方案':
-            parts.append('实行禁止工业')
-        row['方案'] = ' · '.join(parts)
+def exception_note(main, options):
+    # Keep one decision-relevant difference; the full combinations remain in Excel.
+    best = None
+    largest = 0
+    for option in options:
+        if option['方式键'] == main['方式键'] or option['排名'] == '待归类':
+            continue
+        change = abs(option[SCORE] - main[SCORE])
+        if change > largest:
+            best, largest = option, change
+    if best is None or largest < main[SCORE] * NOTE_THRESHOLD:
+        return ''
+    kind = best['排名']
+    label = kind.removesuffix('方案')
+    if kind in ('原则增益', '法律增益', '法律＋原则增益', '条件方案'):
+        label = best['方案'].replace('禁止蓄奴 · ', '').removesuffix(' · 无原则')
+    if kind == '烟草特有':
+        label = best['工作方式名']
+    if best['工作条件'] and best['原则'] != '无原则':
+        label += '＋' + best['原则']
+    if len(label) > 12:
+        label = '限定条件'
+    return f"{label}{'可达' if best[SCORE] > main[SCORE] else '时'} {best[SCORE]:.2f}"
 
 
 def select_rows(buildings, rules):
     blocked_buildings = blocked_keys(rules['buildings'])
     blocked_methods = blocked_keys(rules['production_methods'])
-    regular, conditional = [], []
+    ranked = []
     counts = Counter()
     for building, rows in buildings:
         counts['input_buildings'] += 1
@@ -276,7 +244,7 @@ def select_rows(buildings, rules):
             if building.loc_key == 'building_urban_center':
                 for religion in ('law_state_religion', 'law_state_atheism'):
                     if {religion} in conditions[0]:
-                        buckets = [LAW_NAMES[religion] + '方案']
+                        buckets = [RELIGIOUS_LAWS[religion] + '方案']
                         break
             if building.loc_key == 'building_iron_mine' and 'law_industry_banned' not in conditions[1]:
                 buckets.append('禁止工业方案')
@@ -286,7 +254,8 @@ def select_rows(buildings, rules):
                 '建筑': building.loc_value, '类型': building.display_bg.loc_value,
                 '建筑键': building.loc_key, '方式键': tuple(pm.loc_key for pm in methods),
                 '方案': principle_text, '原则': principle_text, '法律条件': conditions, '工作条件': tier,
-                **slots, **{COLUMN_HEADERS[k]: v for k, v in metrics.items()},
+                '工作方式名': next((pm.loc_value for pm in methods if pm.loc_key in TOBACCO_OPTIONS), ''),
+                **slots, SCORE: score,
             }
             for bucket in buckets:
                 if bucket not in tiers:
@@ -294,21 +263,16 @@ def select_rows(buildings, rules):
                 for law in available_slavery_laws(conditions):
                     record_choice(tiers[bucket][law].setdefault(scenario, []), candidate)
         baseline, result = tiered_scenarios(tiers)
-        if result:
-            (regular if baseline else conditional).append(result)
+        if baseline:
+            main = baseline[0]
+            ranked.append(dict(main, 特例=exception_note(main, result)))
 
-    regular.sort(key=lambda group: -group[0][SCORE])
-    conditional.sort(key=lambda group: -group[0][SCORE])
-    ordered = []
-    for rank, group in enumerate(regular, 1):
-        group[0]['排名'] = str(rank)
-        ordered.extend(group)
-    for group in conditional:
-        ordered.extend(group)
-    counts.update(main=len(regular), extras=sum(len(g)-1 for g in regular),
-                  conditional_buildings=len(conditional), conditional_rows=sum(map(len, conditional)))
-    describe_laws(ordered)
-    return ordered, counts
+    ranked.sort(key=lambda row: -row[SCORE])
+    for rank, row in enumerate(ranked, 1):
+        row['排名'] = str(rank)
+    counts['main'] = len(ranked)
+    return ranked, counts
+
 
 
 def generate(game, png, *, limit=DEFAULT_MAX_COMBINATIONS, warnings=None):
@@ -379,16 +343,13 @@ def render(rows, counts, target, version):
     body, strong, note = font(22), font(22, True), font(20)
     method_keys = [k for k in ('基础','次要','自动化','其他','其他2') if any(r.get(k) for r in rows)]
     method_keys += sorted({k for row in rows for k in row if isinstance(k, int)})
-    metrics = ['商品投入总价值','商品产出总价值','劳动力总人数','利润',SCORE,'回报率']
-    keys = ['排名','类型','建筑','方案',*method_keys,*metrics]
-    titles = {'方案':'法律与原则', '商品投入总价值':'投入','商品产出总价值':'产出','劳动力总人数':'劳动力'}
+    keys = ['排名', '类型', '建筑', *method_keys, SCORE, '特例']
+
     def title(k):
-        return f'方式 {k+1}' if isinstance(k,int) else titles.get(k,k)
+        return f'方式 {k+1}' if isinstance(k,int) else k
 
     def display(row, k):
         v = row.get(k)
-        if k == '回报率':
-            return f'{v:.2%}' if isinstance(v,(float,int)) and isfinite(v) else '—'
         if isinstance(v,(float,int)):
             return f'{v:,.2f}'.rstrip('0').rstrip('.')
         return str(v).replace('‑', '-') if v else ''
@@ -397,49 +358,37 @@ def render(rows, counts, target, version):
               for k in keys]
     left, top, step, head = 34, 155, 43, 48
     width = 2*left + sum(widths)
-    legal_notes = list(dict.fromkeys(r['法律图注'] for r in rows if '法律图注' in r))
     table_end = top + head + len(rows)*step
-    height = table_end + 96 + 32*len(legal_notes)
+    height = table_end + 60
     image = Image.new('RGB',(width,height),'#f8f9f6')
     d = ImageDraw.Draw(image)
     draw_text((left,25),'常规建筑人均利润排行',font=font(44, True),fill='#17394b')
     draw_text((width-left,52),f'VICTORIA 3  /  黑名单核对版本 {version}',anchor='rm',font=strong,fill='#386274')
-    draw_text((left,96),f"主榜 {counts['main']} 种建筑    ·    补充方案 {counts['extras']} 行    ·    条件附行 {counts['conditional_rows']} 行    ·    禁止蓄奴、无原则；分档种植园按标准条件排名",font=note,fill='#426173')
+    draw_text((left,96),f"{counts['main']} 种建筑  ·  禁止蓄奴、无原则  ·  种植园按标准条件，城镇中心按自由教堂",font=note,fill='#426173')
     categories = sorted({row['类型'] for row in rows})
     palette = ['#c6ddea','#d1e5cb','#e8d8bd','#b9dedb','#e2d4eb','#f4dbab','#ebcfc8',
                '#d3deef','#d8e4b5','#c4dfcc','#ddd6c1','#bbd3ed','#e1d5bd']
     colors = {name:palette[i % len(palette)] for i,name in enumerate(categories)}
-    bars = dict(zip(metrics,['#f7d290','#a9c9eb','#ebc9de','#9ad3df']))
-    maxima = {k:max(r[k] for r in rows) for k in bars}
-    scales = {k: metric_colors((r.get(k) for r in rows), stops) for k, stops in COLOR_SCALES.items()}
+    colors_by_score = metric_colors((r[SCORE] for r in rows), COLOR_SCALES[SCORE])
     x = left
     for k, w in zip(keys, widths):
         d.rectangle((x,top,x+w-1,top+head-1), fill='#1c687c')
         draw_text((x+w/2,top+head/2),title(k),anchor='mm',font=strong,fill='white')
         for i,r in enumerate(rows):
             y = top + head + i*step
-            is_variant = not r['排名'].isdigit()
-            base = ('#f1f7f4' if is_variant else ('#ffffff' if i%2==0 else '#f5f7f7'))
+            base = '#ffffff' if i % 2 == 0 else '#f5f7f7'
             if k in ('建筑','类型'):
                 base = colors[r['类型']]
-            if k == '方案' and is_variant:
-                base = '#c8e6d4'
-            if k in scales:
-                base = scales[k].get(r.get(k), '#eceff0')
+            if k == SCORE:
+                base = colors_by_score[r[SCORE]]
             d.rectangle((x,y,x+w-1,y+step-1), fill=base)
-            if k in bars and r[k]>0 and maxima[k]>0:
-                end = max(1,round((w-4)*r[k]/maxima[k]))
-                d.rectangle((x+2,y+6,x+1+end,y+step-7),fill=bars[k])
-            numeric = k in metrics
+            numeric = k == SCORE
             draw_text((x+w-10 if numeric else x+10,y+step/2),display(r,k),
                    font=body,anchor='rm' if numeric else 'lm',fill='#153442')
             d.line((x,y+step-1,x+w-1,y+step-1),fill='#ccd8d9')
         x += w
         d.line((x-1,top,x-1,table_end-1),fill='#bacacc')
-    draw_text((left,table_end+22),'一级满员 · 商品基础价 · 人均利润按年折算，未扣工资。主行固定禁止蓄奴，城镇中心按自由教堂排名，科技和投入条件仍适用。色阶从低到高：人均利润 红→黄→绿，回报率 红→白→蓝。',font=note,fill='#405967')
-    draw_text((left,table_end+54),'种植园各档列实际人均利润。法律列说明所选生产方式的条件，未标原则即无原则要求。“附”为仅在特定条件下盈利，零投入的回报率用“—”表示。',font=note,fill='#405967')
-    for i, text in enumerate(legal_notes):
-        draw_text((left,table_end+86+32*i),text,font=note,fill='#17394b')
+    draw_text((left,table_end+17),'一级满员、商品基础价，年人均利润未扣工资。特例列显示差幅至少 10% 的一项方案，完整条件见建筑分表。',font=note,fill='#405967')
     target.parent.mkdir(parents=True, exist_ok=True)
     image.save(target, format='PNG')
 

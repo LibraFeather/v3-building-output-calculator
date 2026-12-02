@@ -468,7 +468,7 @@ class SourceEdges(unittest.TestCase):
         self.assertEqual(status, 0, log)
         self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 56)
         rows, _, target, _ = render.call_args.args
-        self.assertEqual(rows[0]['利润'], 12)
+        self.assertAlmostEqual(rows[0]['人均利润'], 12 / 10 * 52)
         self.assertEqual(target, self.config.output.parent / 'building-overview.png')
 
     def test_only_mod_in_both_mode_keeps_tables_and_reports_missing_vanilla(self):
@@ -527,8 +527,7 @@ class SourceEdges(unittest.TestCase):
                     patch.object(overview, 'render') as render:
                 overview.generate(self.mod, self.root / 'chart.png')
         self.assertEqual(live, render.call_args.args[0])
-        self.assertEqual([(r['方式键'], r['方案']) for r in live],
-                         [(('standard',), '禁止蓄奴 · 无原则'), (('restricted',), '奴隶贸易 · 无原则')])
+        self.assertEqual([(r['方式键'], r['特例'].split('可达')[0]) for r in live], [(('standard',), '奴隶贸易')])
 
     def test_overview_entry_streams_without_materializing_or_writing_excel(self):
         from unittest.mock import PropertyMock
