@@ -6,11 +6,9 @@ Calista C.Manstainne、Recognized User L、GPT
 
 这个工具用游戏文件计算一级建筑满员时各生产方式组合的商品收支。想比较某栋建筑的不同配方，或查看 Mod 建筑，选 Excel 表格；想比较原版常规建筑在基础价下的人均利润，选排行图。
 
-0.9.1 已完成源码验证，当前可按下文“从源码运行与开发”运行。
-
 ## Windows 快速开始
 
-1. 从项目的 [GitHub Releases](https://github.com/LibraFeather/v3-building-output-calculator/releases) 选择 Windows 发布附件。0.9.0 的文件名为 `v3-building-output-calculator-0.9.0.zip`。完整解压，保留 `main.exe` 旁的 `config` 目录。EXE 已包含运行依赖。
+1. 从项目的 [GitHub Releases](https://github.com/LibraFeather/v3-building-output-calculator/releases) 选择 Windows 发布附件。0.9.1 的文件名为 `v3-building-output-calculator-0.9.1.zip`。完整解压，保留 `main.exe` 旁的 `config` 目录。EXE 已包含运行依赖。
 2. 打开 `config/config.json`，将 `VANILLA_PATH` 改为本机原版游戏的 `game` 目录。打开该目录应能看到 `common` 和 `localization`。在同一文件里选好 `OUTPUT_MODE`。下面展示需要修改的两项，其他配置可以保留。
 
    ```json
@@ -53,7 +51,7 @@ Calista C.Manstainne、Recognized User L、GPT
 
 ### 原版排行图
 
-以下规则适用于 0.9.1。已发布的 0.9.0 EXE 以“无原则”作为主行参照。
+以下规则适用于 0.9.1。
 
 总图每种建筑只列一行，按常规方案的年人均利润排序。参照条件为禁止蓄奴、无原则，种植园采用标准工作条件，城镇中心采用自由教堂。同收益时优先选择法律适用范围更广的组合。参照条件下没有正收益的建筑只在 Excel 中查看。
 
