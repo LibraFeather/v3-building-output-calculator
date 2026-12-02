@@ -2,6 +2,7 @@
   "MOD_PATH": "",
   "VANILLA_PATH": "D:/SteamLibrary/steamapps/common/Victoria 3/game",
   "LOCALIZATION": "simp_chinese",
+  "MAX_COMBINATIONS_PER_BUILDING": 10000,
   "GOODS_COST_OFFSET": {
     "ammunition": 1.0,
     "small_arms": 1.0,

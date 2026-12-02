@@ -7,6 +7,9 @@ from constants.path import OUTPUT_PATH
 from utils.config_loader import application_dir, read_object
 
 
+DEFAULT_MAX_COMBINATIONS = 10_000
+
+
 @dataclass
 class RunConfig:
     vanilla: Path | None
@@ -15,6 +18,7 @@ class RunConfig:
     language: str = 'simp_chinese'
     prices: dict = field(default_factory=dict)
     warnings: dict = field(default_factory=dict)
+    max_combinations_per_building: int = DEFAULT_MAX_COMBINATIONS
 
     @classmethod
     def load(cls, app_dir=None, work_dir=None):
@@ -44,9 +48,13 @@ class RunConfig:
         if not isinstance(language, str) or not language.strip():
             print("提醒：LOCALIZATION 无效，使用 simp_chinese")
             language = 'simp_chinese'
+        limit = data.get('MAX_COMBINATIONS_PER_BUILDING', DEFAULT_MAX_COMBINATIONS)
+        if type(limit) is not int or limit < 1:
+            print(f"提醒：MAX_COMBINATIONS_PER_BUILDING 应为正整数，使用 {DEFAULT_MAX_COMBINATIONS}")
+            limit = DEFAULT_MAX_COMBINATIONS
         return cls(directory_for('VANILLA_PATH', ''), directory_for('MOD_PATH', '_input'),
                    base / OUTPUT_PATH / 'buildings', language,
-                   prices, warnings)
+                   prices, warnings, max_combinations_per_building=limit)
 
     def warning_enabled(self, name, default):
         return str(self.warnings.get(name, default)).lower() == 'true'

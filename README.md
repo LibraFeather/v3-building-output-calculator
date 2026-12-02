@@ -51,6 +51,9 @@ v0.9.0 已用 Victoria 3 1.15.2 的原版数据和小型 Mod 样例验证。计�
 `LOCALIZATION`：输出excel的语言。（为了防止相同本地化值造成的报错，位于excel文件首行的本地化值都会加上本地化键作为区分）  
 `GOODS_COST_OFFSET`：商品价格相对于基础价格的偏离倍数，原版为0.25~1.75。
 
+`MAX_COMBINATIONS_PER_BUILDING` 设置每个建筑可枚举的候选组合上限，默认 10000。取各生产方式组选项数的乘积，在检查前置条件之前判定。恰好达到上限时正常计算，超过时跳过整个建筑，在控制台提示，并继续处理其他建筑。例如，将此项改为 20000 即可提高上限。请填写 JSON 正整数。旧配置缺少此项或值无效时使用默认值。
+
+
 ### `warning_settings.json`
 `SHOW_DUPLICATE_KEY_WARNING`：是否显示重复游戏对象错误，默认为`True`，比如原版的`building_vineyard_plantation`被定义了两次，此时就会提示错误。（mod和原版出现重复时不会报错）  
 `SHOW_LOCALIZATION_WARNING`：是否显示本地化文件格式错误，仅检测引号是否封闭，默认为`True`。  

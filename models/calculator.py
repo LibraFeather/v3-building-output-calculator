@@ -167,8 +167,23 @@ class Calculator:
 
     # ------------------------------------------------------------------------------------------
     def __generate_building_output_info_list(self) -> list:
-        return [(building, self.__generate_one_line_data_list_for_single_building(building)) for building in
-                self.building_info_tree.values()]
+        result = []
+        limit = self.config.max_combinations_per_building
+        for building in self.building_info_tree.values():
+            # A later empty group makes the whole product empty, even after a large prefix.
+            sizes = [len(group.pms) for group in building.pmgs]
+            count = 0 if 0 in sizes else 1
+            for size in sizes:
+                count *= size
+                if count > limit:
+                    break
+            if count > limit:
+                print(f"提醒：{building.loc_value}（{building.loc_key}）至少有 {count} 个候选组合，"
+                      f"超过上限 {limit}，已跳过该建筑。可修改 MAX_COMBINATIONS_PER_BUILDING。")
+                continue
+            rows = self.__generate_one_line_data_list_for_single_building(building)
+            result.append((building, rows))
+        return result
 
     def output(self):
         return ExcelOutput(self.building_output_info_list, self.goods_info, self.config.output).write()

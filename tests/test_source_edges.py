@@ -3,6 +3,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+import itertools
 import json
 import unittest
 
@@ -87,6 +88,68 @@ class SourceEdges(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn('missing', log)
         self.assertEqual([row['基础'] for row in self.table('00_*.xlsx')], ['make', 'alt'])
+
+    def test_building_limit_is_checked_before_product_and_unlock_filter(self):
+        self.fixture('buildings', """
+            large = { building_group = bg production_method_groups = { g1 g2 } }
+            small = { building_group = bg production_method_groups = { g1 } }
+        """)
+        self.fixture('production_methods', """
+            make = { }
+            blocked = { unlocking_production_methods = { missing } }
+        """)
+        self.fixture('production_method_groups', """
+            g1 = { production_methods = { make blocked } }
+            g2 = { production_methods = { make blocked } }
+        """)
+        directory = self.root / 'config'
+        directory.mkdir()
+        (directory / 'warning_settings.json').write_text('{}')
+        for limit, buildings, enumerated in [(2, ['small'], 1), (4, ['large', 'small'], 2)]:
+            with self.subTest(limit=limit):
+                settings = {'MOD_PATH': 'mod', 'MAX_COMBINATIONS_PER_BUILDING': limit}
+                (directory / 'config.json').write_text(json.dumps(settings))
+                with redirect_stdout(StringIO()):
+                    self.config = RunConfig.load(self.root, self.root)
+                with patch('models.calculator.itertools.product', wraps=itertools.product) as product:
+                    status, log = self.export()
+                self.assertEqual(status, 0)
+                self.assertEqual(product.call_count, enumerated)
+                self.assertEqual([r['建筑'] for r in self.table('00_*.xlsx')], buildings)
+                if limit == 2:
+                    self.assertIn('超过上限 2', log)
+                    self.assertFalse(list(self.config.output.glob('*_large.xlsx')))
+
+    def test_default_boundary_10000_and_10001(self):
+        self.fixture('buildings', """
+            fits = { building_group = bg production_method_groups = { g100 g100b } }
+            over = { building_group = bg production_method_groups = { g73 g137 } }
+        """)
+        methods = ['make'] + [f'pm_{i}' for i in range(1, 137)]
+        self.fixture('production_methods', 'make = { }\n' + '\n'.join(
+            f'{pm} = {{ unlocking_production_methods = {{ missing }} }}' for pm in methods[1:]))
+        groups = [('g100', 100), ('g100b', 100), ('g73', 73), ('g137', 137)]
+        self.fixture('production_method_groups', '\n'.join(
+            f"{key} = {{ production_methods = {{ {' '.join(methods[:size])} }} }}" for key, size in groups))
+        with patch('models.calculator.itertools.product', wraps=itertools.product) as product:
+            status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertEqual(product.call_count, 1)
+        self.assertIn('10001', log)
+        self.assertIn('上限 10000', log)
+        self.assertEqual([row['建筑'] for row in self.table('00_*.xlsx')], ['fits'])
+
+    def test_limit_defaults_for_old_config_and_invalid_values(self):
+        directory = self.root / 'config'
+        directory.mkdir()
+        (directory / 'warning_settings.json').write_text('{}')
+        for item in [{}, *[{'MAX_COMBINATIONS_PER_BUILDING': v} for v in [0, -3, True, 1.5, '9000', None]]]:
+            with self.subTest(item=item):
+                (directory / 'config.json').write_text(json.dumps(item))
+                with redirect_stdout(StringIO()) as log:
+                    config = RunConfig.load(self.root, self.root)
+                self.assertEqual(config.max_combinations_per_building, 10_000)
+                self.assertEqual('MAX_COMBINATIONS_PER_BUILDING' in log.getvalue(), bool(item))
 
     def test_output_directory_conflict_has_nonzero_status(self):
         self.config.output.write_text('existing file')
