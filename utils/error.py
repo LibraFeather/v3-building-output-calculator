@@ -116,7 +116,7 @@ def check_attribute_value(*object_names, attribute_value, value, value_type, sho
         return assumption_value(error_info, value, show_error)
     if isinstance(attribute_value, list):
         value = check_attribute_value(
-            *object_names, attribute_value=attribute_value[-1], value=0, value_type=value_type)
+            *object_names, attribute_value=attribute_value[-1], value=value, value_type=value_type)
         error_info = f"错误：属性多次赋值，{object_name}"
         return assumption_value(error_info, value)
     wrong_type(*object_names, attribute_value, obj_type=value_type)
@@ -199,13 +199,20 @@ def localize_principle(local_loc_dict: dict, principles: list, global_loc_dict: 
 
 def check_existence(obj, attribute, objs: dict):
     if isinstance(attribute, list):
-        valid_list = []
-        for name in attribute:
-            if name not in objs:
+        valid = {}
+        # Repeated list fields can be represented as nested lists by the script reader.
+        pending = list(reversed(attribute))
+        while pending:
+            name = pending.pop()
+            if isinstance(name, list):
+                pending.extend(reversed(name))
+            elif not isinstance(name, str) or name not in objs:
                 lack_definition(obj.obj_type, obj.loc_key, name)
+            elif name not in valid:
+                valid[name] = None
             else:
-                valid_list.append(name)
-        return valid_list
+                print(f"提醒：重复引用，{obj.obj_type}.{obj.loc_key}.{name}，只采用一次")
+        return list(valid)
     elif isinstance(attribute, str):
         if attribute and attribute not in objs:
             lack_definition(obj.obj_type, obj.loc_key, attribute)

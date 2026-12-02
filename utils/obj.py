@@ -98,6 +98,17 @@ def get_pop_types(pop_blocks_dict: dict, loc_dict: dict) -> dict:
     }
 
 
+def declared_references(obj, field):
+    """Keep a nonempty declaration distinguishable from an absent/empty list."""
+    raw = obj.block.get(field)
+    if raw is None or raw == {}:
+        return []
+    if isinstance(raw, list):
+        return raw
+    error.wrong_type(obj.obj_type, obj.loc_key, field, raw, obj_type=list)
+    return [raw]
+
+
 def get_buildings(building_blocks_dict: dict, loc_dict: dict) -> dict:
     return {
         building: mm.Building(
@@ -107,7 +118,7 @@ def get_buildings(building_blocks_dict: dict, loc_dict: dict) -> dict:
             obj_type=building_blocks_dict[building].obj_type,
             required_construction=error.get_attribute(building_blocks_dict[building], s.REQUIRED_CONSTRUCTION, 0,
                                                       (int, float, str), False),
-            pmgs=error.get_attribute(building_blocks_dict[building], s.PRODUCTION_METHOD_GROUPS, [], list),
+            pmgs=declared_references(building_blocks_dict[building], s.PRODUCTION_METHOD_GROUPS),
             bg=error.get_attribute(building_blocks_dict[building], s.BUILDING_GROUP, '', str),
             unlocking_techs=error.get_attribute(building_blocks_dict[building], s.UNLOCKING_TECHNOLOGIES, [],
                                                 list, False)
@@ -137,8 +148,7 @@ def get_pms(pm_blocks_dict: dict, loc_dict: dict) -> dict:
             path=pm_blocks_dict[pm].path,
             obj_type=pm_blocks_dict[pm].obj_type,
             unlocking_technologies=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_TECHNOLOGIES, [], list, False),
-            unlocking_production_methods=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_PRODUCTION_METHODS, [],
-                                                             list, False),
+            unlocking_production_methods=declared_references(pm_blocks_dict[pm], s.UNLOCKING_PRODUCTION_METHODS),
             unlocking_principles=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_PRINCIPLES, [], list, False),
             unlocking_laws=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_LAWS, [], list, False),
             disallowing_laws=error.get_attribute(pm_blocks_dict[pm], s.DISALLOWING_LAWS, [], list, False),

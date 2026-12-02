@@ -30,7 +30,7 @@ class Calculator:
             pms_set = {pm.loc_key for pm in combination}
             # 检查每个 pm 的 unlocking_production_methods 是否与 pms_set 有交集，除非它是空集
             can_generate_data = all(
-                pm.unlocking_production_methods == [] or set(pm.unlocking_production_methods) & pms_set
+                pm.unlocking_production_methods is None or not pm.unlocking_production_methods.isdisjoint(pms_set)
                 for pm in combination
             )
 
@@ -171,4 +171,4 @@ class Calculator:
                 self.building_info_tree.values()]
 
     def output(self):
-        ExcelOutput(self.building_output_info_list, self.goods_info, self.config.output).write()
+        return ExcelOutput(self.building_output_info_list, self.goods_info, self.config.output).write()

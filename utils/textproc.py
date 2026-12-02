@@ -67,28 +67,12 @@ def extract_localization_blocks(yaml_content: str, localization_dict=None) -> di
     if localization_dict is None:
         localization_dict = {}
 
-    lines = yaml_content.split('\n')
-
-    for line in lines:
-        new_line = []
-        in_single_quote = False
-        in_double_quote = False
-        for char in line:
-            if char == "'" and not in_double_quote:
-                in_single_quote = not in_single_quote
-            elif char == '"' and not in_single_quote:
-                in_double_quote = not in_double_quote
-            if not in_single_quote and not in_double_quote and char == '#':
-                break
-            new_line.append(char)
-
-        # 处理行的其余部分（如果存在）
-        new_line = ''.join(new_line).rstrip()
-        if new_line:
-            key, value = parse_yaml_line(new_line)
-            if value:
-                if key not in localization_dict.keys():
-                    localization_dict[key] = value
+    for line in yaml_content.splitlines():
+        content = SCRIPT_COMMENT.sub(lambda token: '' if token.group().startswith('#') else token.group(), line)
+        if content.strip():
+            key, value = parse_yaml_line(content.rstrip())
+            if key and value:
+                localization_dict.setdefault(key, value)
     return localization_dict
 
 

@@ -87,14 +87,16 @@ class BuildingInfoTree:
         for building in self.obj.buildings.values():
             bg = error.check_existence(building, building.bg, self.obj.building_groups)
             display_bg = self.__get_display_bg(bg)
+            groups = error.check_existence(building, building.pmgs, self.obj.pmgs)
+            if building.pmgs and not groups:
+                print(f"提醒：{building.loc_key} 声明的生产方式组均无效，跳过该建筑")
+                continue
             buildings_info[building.loc_key] = mm.BuildingInfo(
                 loc_key=building.loc_key,
                 loc_value=building.loc_value,
                 bg=bg,
                 display_bg=display_bg,
-                pmgs=[self.pmgs_info[pmg]
-                      for pmg in error.check_existence(building, building.pmgs, self.obj.pmgs)
-                      ],
+                pmgs=[self.pmgs_info[key] for key in groups],
                 unlocking_techs=[self.techs_info[tech]
                                  for tech in
                                  error.check_existence(building, building.unlocking_techs, self.obj.technologies)
@@ -210,8 +212,9 @@ class BuildingInfoTree:
             update_pm_modifiers_dict(s.LEVEL_SCALED)
             update_pm_modifiers_dict(s.UNSCALED)
 
-            # Retain declared keys: an unresolved prerequisite must still restrict this method.
-            error.check_existence(pm, pm.unlocking_production_methods, self.obj.pms)
+            prerequisites = None
+            if pm.unlocking_production_methods:
+                prerequisites = frozenset(error.check_existence(pm, pm.unlocking_production_methods, self.obj.pms))
             pms_info_dict[pm.loc_key] = mm.PMInfo(
                 loc_key=pm.loc_key,
                 loc_value=pm.loc_value,
@@ -222,7 +225,7 @@ class BuildingInfoTree:
                 unlocking_technologies=[self.techs_info[tech]
                                         for tech in error.check_existence(pm, pm.unlocking_technologies,
                                                                           self.obj.technologies)],
-                unlocking_production_methods=pm.unlocking_production_methods,
+                unlocking_production_methods=prerequisites,
                 unlocking_principles=[self.obj.principles[principle]
                                       for principle in error.check_existence(pm, pm.unlocking_principles,
                                                                              self.obj.principles)],

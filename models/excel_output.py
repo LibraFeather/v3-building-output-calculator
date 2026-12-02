@@ -1,6 +1,7 @@
 """Excel presentation of the calculated building combinations."""
 from collections import Counter
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
 
@@ -44,14 +45,37 @@ def summary_methods(groups, labels, wide):
     return slots
 
 
+def column_titles(objects, reserved, kind):
+    """Produce unique display headers even when different data types share a Mod key."""
+    taken = set(reserved)
+    titles = {}
+    for obj in objects:
+        base = f"{obj.loc_value}_{obj.loc_key}"
+        title = base
+        if title in taken:
+            title = f"{base}（{kind}）"
+        number = 2
+        while title in taken:
+            title = f"{base}（{kind} {number}）"
+            number += 1
+        taken.add(title)
+        titles[obj.loc_key] = title
+    return titles
+
+
 class ExcelOutput:
     def __init__(self, buildings, goods, directory):
         self.buildings = buildings
-        self.goods = {key: f"{good.loc_value}_{key}" for key, good in goods.items()}
+        self.goods = column_titles(goods.values(), COLUMN_HEADERS.values(), "商品")
         self.directory = Path(directory)
 
     def write(self):
-        self.directory.mkdir(parents=True, exist_ok=True)
+        self.failed = False
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"错误：无法创建输出目录 {self.directory}，{exc}")
+            return False
         summary = []
         counts = Counter(building.loc_value for building, _ in self.buildings)
         wide = max((len(building.pmgs) for building, rows in self.buildings if rows), default=0) > 4
@@ -67,20 +91,23 @@ class ExcelOutput:
             else:
                 method_columns = [key for key in ('基础', '次要', '自动化', '其他', '其他2') if key in frame]
             first = ['建筑组', '建筑', *method_columns]
-            self._write(frame[first + [c for c in frame if c not in first]], '00_总表.xlsx', {})
+            self._write(frame[first + [c for c in frame if c not in first]], '00_总表.xlsx')
         else:
             error.can_not_output('00_总表.xlsx')
+        return bool(summary) and not self.failed
 
     def _write_building(self, building, rows, name, wide):
-        group_titles = {g.loc_key: f"{g.loc_value}_{g.loc_key}" for g in building.pmgs}
+        group_titles = column_titles(building.pmgs, set(self.goods.values()) | set(COLUMN_HEADERS.values()), "生产方式组")
         duplicates = {g.loc_key: Counter(pm.loc_value for pm in g.pms) for g in building.pmgs}
         detail, summary = [], []
         for row in rows:
             methods = {}
             for group, pm in row['pm_data'].items():
-                methods[group] = (f"{pm.loc_value}_{pm.loc_key}"
+                methods[group_titles[group]] = (f"{pm.loc_value}_{pm.loc_key}"
                                   if duplicates[group][pm.loc_value] > 1 else pm.loc_value)
-            values = row['processed_data'] | row['other_data'] | row['goods_data']
+            metrics = row['processed_data'] | row['other_data']
+            values = {COLUMN_HEADERS[key]: value for key, value in metrics.items()}
+            values.update((self.goods[key], value) for key, value in row['goods_data'].items())
             detail.append(methods | values)
             slots = summary_methods(building.pmgs, methods.values(), wide)
             summary.append({'建筑组': building.display_bg.loc_value, '建筑': name} | slots | values)
@@ -88,14 +115,27 @@ class ExcelOutput:
         filename = error.check_filename(f"{building.display_bg.loc_value}_{file_label}_{building.loc_key}.xlsx")
         if detail:
             frame = pd.DataFrame(detail)
-            empty = [key for key in self.goods if (frame[key] == 0).all()]
-            empty += [key for key in rows[0]['other_data'] if (frame[key] == '').all()]
-            self._write(frame.drop(columns=empty), filename, group_titles)
+            empty = [title for title in self.goods.values() if (frame[title] == 0).all()]
+            other_titles = (COLUMN_HEADERS[key] for key in rows[0]['other_data'])
+            empty += [title for title in other_titles if (frame[title] == '').all()]
+            self._write(frame.drop(columns=empty), filename)
         else:
             error.can_not_output(filename)
         return summary
 
-    def _write(self, frame, filename, group_titles):
-        frame.rename(columns=group_titles | COLUMN_HEADERS | self.goods).to_excel(
-            self.directory / filename, index=False)
-        print(f"输出成功：{filename}")
+    def _write(self, frame, filename):
+        target = self.directory / filename
+        temporary = None
+        try:
+            with NamedTemporaryFile(dir=self.directory, suffix='.xlsx', delete=False) as handle:
+                temporary = Path(handle.name)
+            frame.to_excel(temporary, index=False)
+            temporary.replace(target)
+        except OSError as exc:
+            self.failed = True
+            print(f"错误：写入失败，{target}，{exc}")
+        else:
+            print(f"输出成功：{filename}")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)

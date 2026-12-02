@@ -28,8 +28,9 @@ class GameFiles:
             directory = root / folder
             if not directory.is_dir():
                 continue
-            pattern = f'*l_{self.config.language}.yml' if folder == Path('localization') else '*'
-            for path in sorted(directory.rglob(pattern)):
+            for path in sorted(directory.rglob('*')):
+                if folder == Path('localization') and not path.name.endswith(f'l_{self.config.language}.yml'):
+                    continue
                 if path.is_file():
                     selected[path.relative_to(directory)] = path
         return list(selected.values())

@@ -128,7 +128,7 @@ class PMInfo(Info):
     workforce: dict
     subsistence_output: int | float
     unlocking_technologies: list
-    unlocking_production_methods: list
+    unlocking_production_methods: frozenset[str] | None
     unlocking_principles: list
     unlocking_laws: list
     disallowing_laws: list

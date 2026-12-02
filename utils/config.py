@@ -40,8 +40,12 @@ class RunConfig:
                     prices[key] = value
                 else:
                     print(f"提醒：商品价格倍率无效，{key} 使用 1")
+        language = data.get('LOCALIZATION', 'simp_chinese')
+        if not isinstance(language, str) or not language.strip():
+            print("提醒：LOCALIZATION 无效，使用 simp_chinese")
+            language = 'simp_chinese'
         return cls(directory_for('VANILLA_PATH', ''), directory_for('MOD_PATH', '_input'),
-                   base / OUTPUT_PATH / 'buildings', data.get('LOCALIZATION', 'simp_chinese'),
+                   base / OUTPUT_PATH / 'buildings', language,
                    prices, warnings)
 
     def warning_enabled(self, name, default):

@@ -16,8 +16,7 @@ def main():
         print("错误：找不到原版或 Mod 输入。请检查 config/config.json。")
         return 1
     calculator = Calculator(config)
-    calculator.output()
-    return 0 if any(rows for _, rows in calculator.building_output_info_list) else 1
+    return 0 if calculator.output() else 1
 
 
 if __name__ == '__main__':
