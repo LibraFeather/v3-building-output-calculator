@@ -1,8 +1,8 @@
 """
 树生成类
 """
-from models.method_details import read_method_details
-from utils.textproc import get_localization_dict, parse_modifiers_dict
+from models.method_details import read_method_details, read_modifiers
+from utils.textproc import get_localization_dict, parse_modifier
 from utils.game_data_mapper import get_obj_types_dict
 from utils.config import RunConfig
 from utils.pathproc import GameFiles
@@ -23,8 +23,9 @@ class GameObjectBuilder:
 
         translations = get_localization_dict(files)
         self.loc = obj.get_loc(obj_types_dict, translations)
-        self.method_details = read_method_details(obj_types_dict['production_methods'],
-                                                  translations | self.loc, obj_types_dict['laws'])
+        methods = obj_types_dict['production_methods']
+        modifiers = {key: read_modifiers(raw) for key, raw in methods.items()}
+        self.method_details = read_method_details(methods, translations | self.loc, obj_types_dict['laws'], modifiers)
 
         self.scrit_values = obj.get_scrit_values(obj_types_dict['script_values'])
         self.building_groups = obj.get_building_groups(obj_types_dict['building_groups'], self.loc)
@@ -34,7 +35,7 @@ class GameObjectBuilder:
         self.identities = obj.get_objs(obj_types_dict['power_bloc_identities'], self.loc)
         self.principles = obj.get_objs(obj_types_dict['power_bloc_principles'], self.loc)
         self.pmgs = obj.get_pmgs(obj_types_dict['production_method_groups'], self.loc)
-        self.pms = obj.get_pms(obj_types_dict['production_methods'], self.loc)
+        self.pms = obj.get_pms(methods, self.loc, modifiers)
         self.technologies = obj.get_technologies(obj_types_dict['technologies'], self.loc)
 
 
@@ -151,17 +152,15 @@ class BuildingInfoTree:
 
     def __get_pms_info(self) -> dict:
         def update_pm_modifiers_dict(attribute: str):
-            modifiers_dict = getattr(pm.building_modifiers, attribute).value
             names = (pm.obj_type, pm.loc_key, 'building_modifiers', attribute)
-            modifiers_dict = parse_modifiers_dict(
-                *names, modifiers_dict=modifiers_dict
-            )
-            for modifier, modifier_info in modifiers_dict.items():
+            for modifier, value in pm.building_modifiers.get(attribute, {}).items():
+                modifier_info = parse_modifier(*names, modifier_name=modifier)
+                if modifier_info is None:
+                    continue
                 category = modifier_info['category']
                 keyword = modifier_info.get('keyword', '')
                 am_type = modifier_info['am_type']
                 io_type = modifier_info.get('io_type', '')
-                value = modifier_info['value']
 
                 match category:
                     case 'goods':

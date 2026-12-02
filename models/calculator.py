@@ -5,7 +5,8 @@ import itertools
 from collections import Counter
 from functools import cached_property
 
-from models.method_details import SIZE_REQUIRED, combination_details
+from models.method_details import combination_details
+from models.metrics import MissingReason, table_metrics
 from models.tree import BuildingInfoTree
 from models.excel_output import ExcelOutput
 from utils.config import RunConfig
@@ -145,17 +146,33 @@ class Calculator:
         profit = (output_cost - input_cost
                   + sum(subsistence_output * workforce[pop_type] * self.pop_type_info[pop_type].subsistence_income
                         for pop_type in workforce) / 52)
-        per_capita_profit = profit / workforce_population * 52 if workforce_population else 'Null'
-        per_cc_profit = profit / building.required_construction if building.required_construction else 'Null'
-        rate_of_return = output_cost / input_cost if input_cost > 0 else 'Null'
-        wage_weight = (sum(workforce[pop_type] * self.pop_type_info[pop_type].wage_weight for pop_type in workforce)
-                       / workforce_population) if workforce_population else 'Null'
+        issues = {}
+        if workforce_population:
+            per_capita_profit = profit / workforce_population * 52
+            wage_weight = sum(workforce[pop] * self.pop_type_info[pop].wage_weight for pop in workforce) / workforce_population
+        else:
+            per_capita_profit = wage_weight = None
+            issues['per_capita_profit'] = issues['wage_weight'] = MissingReason.NO_WORKFORCE
+        if building.required_construction:
+            per_cc_profit = profit / building.required_construction
+        else:
+            per_cc_profit = None
+            issues['per_cc_profit'] = MissingReason.ZERO_CONSTRUCTION
+        if input_cost > 0:
+            rate_of_return = output_cost / input_cost
+        else:
+            rate_of_return = None
+            issues['rate_of_return'] = MissingReason.NONPOSITIVE_INPUT
 
         if building.recruits_units or any('profession_ratio' in pm.details.labels for pm in one_line_data['pm_data'].values()):
-            workforce_population = wage_weight = per_capita_profit = SIZE_REQUIRED
+            workforce_population = wage_weight = per_capita_profit = None
+            for key in ('workforce_population', 'wage_weight', 'per_capita_profit'):
+                issues[key] = MissingReason.UNKNOWN_UNIT_SIZE
             if subsistence_output:
-                profit = per_cc_profit = SIZE_REQUIRED
+                profit = per_cc_profit = None
+                issues['profit'] = issues['per_cc_profit'] = MissingReason.UNKNOWN_UNIT_SIZE
 
+        one_line_data['metric_issues'] = issues
         one_line_data['processed_data'] = {
             'input_cost': input_cost,
             'output_cost': output_cost,
@@ -170,7 +187,8 @@ class Calculator:
         return one_line_data
 
     # ------------------------------------------------------------------------------------------
-    def __building_batches(self):
+    def iter_building_rows(self):
+        """Yield each eligible building and a single-pass iterator of calculated rows."""
         limit = self.config.max_combinations_per_building
         for building in self.building_info_tree.values():
             # A later empty group makes the whole product empty, even after a large prefix.
@@ -189,10 +207,18 @@ class Calculator:
     @cached_property
     def building_output_info_list(self) -> list:
         """Materialize only for callers that explicitly request the editable row list."""
-        return [(b, list(rows)) for b, rows in self.__building_batches()]
+        buildings = []
+        for building, rows in self.iter_building_rows():
+            legacy_rows = []
+            for row in rows:
+                row['processed_data'] = table_metrics(row)
+                del row['metric_issues']
+                legacy_rows.append(row)
+            buildings.append((building, legacy_rows))
+        return buildings
 
     def output(self):
         batches = self.__dict__.get('building_output_info_list')
         if batches is None:
-            batches = self.__building_batches()
+            batches = self.iter_building_rows()
         return ExcelOutput(batches, self.goods_info, self.config.output).write()

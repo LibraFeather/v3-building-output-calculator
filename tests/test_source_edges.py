@@ -408,6 +408,82 @@ class SourceEdges(unittest.TestCase):
             self.assertTrue(calc.output())
             self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 22)
 
+    def test_subsistence_income_reads_yes_no_and_reports_invalid_flags(self):
+        self.fixture('production_methods', """make = { building_modifiers = {
+            level_scaled = { building_employment_workers_add = 52 }
+            unscaled = { building_subsistence_output_add = 1 } } }""")
+        for declaration, profit in [('', 0), ('= no', 0), ('= yes', 1), ('= bad', 0),
+                                    ('= yes subsistence_income = no', 0)]:
+            with self.subTest(declaration=declaration):
+                field = 'subsistence_income ' + declaration if declaration else ''
+                self.fixture('pop_types', f'workers = {{ wage_weight = 1 {field} }}')
+                status, log = self.export()
+                self.assertEqual(status, 0)
+                self.assertEqual(self.table('00_*.xlsx')[0]['利润'], profit)
+                if declaration == '= bad':
+                    self.assertIn('workers.subsistence_income', log)
+                    self.assertIn('bad', log)
+
+    def test_repeated_scopes_scales_and_invalid_siblings_share_one_reader(self):
+        self.fixture('pop_types', 'workers = { wage_weight = 1 }')
+        self.fixture('production_methods', """make = {
+            building_modifiers = {
+                workforce_scaled = { goods_output_profit_add = 4 building_training_rate_add = 5 }
+                workforce_scaled = broken
+                workforce_scaled = { goods_output_profit_add = 3 building_training_rate_add = 2 }
+                level_scaled = { building_employment_workers_add = 10 } }
+            building_modifiers = { level_scaled = { building_employment_workers_add = 2 }
+                workforce_scaled = { goods_output_profit_add = bad } }
+            country_modifiers = { level_scaled = { country_construction_add = 4 } }
+            country_modifiers = { level_scaled = { country_construction_add = -1 } }
+        }""")
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('make.building_modifiers.workforce_scaled', log)
+        self.assertIn('bad', log)
+        for pattern in ('00_*.xlsx', '*_b1.xlsx'):
+            row, = self.table(pattern)
+            self.assertEqual([row[k] for k in ('profit_profit', '训练率加成（随就业）', '劳动力总人数', '建造力')],
+                             [7, 7, 12, 3])
+
+    def test_overview_entry_streams_without_materializing_or_writing_excel(self):
+        from unittest.mock import PropertyMock
+        import overview
+        self.fixture('pop_types', 'workers = { wage_weight = 1 }')
+        self.fixture('production_methods', """make = { building_modifiers = { workforce_scaled = {
+            goods_output_profit_add = 4 building_employment_workers_add = 10 } } }""")
+        target = self.root / 'chart.png'
+        with patch.object(overview.Calculator, 'building_output_info_list', new_callable=PropertyMock,
+                          side_effect=AssertionError('legacy cache used')), patch.object(overview, 'render') as render:
+            with redirect_stdout(StringIO()):
+                counts = overview.generate(self.mod, target)
+        self.assertEqual(counts['main'], 1)
+        self.assertEqual(render.call_args.args[0][0]['人均利润'], 12 / 10 * 52)
+        self.assertFalse(list(self.root.rglob('*.xlsx')))
+
+    def test_streamed_metrics_distinguish_zero_undefined_and_unknown_size(self):
+        from models.calculator import Calculator
+        from models.metrics import MissingReason
+        self.fixture('buildings', """
+            ordinary = { building_group = bg production_method_groups = { profit } }
+            recruit = { building_group = bg recruits_combat_units = yes production_method_groups = { profit } }
+        """)
+        with redirect_stdout(StringIO()):
+            calc = Calculator(self.config)
+            ordinary, recruit = [next(iter(rows)) for _, rows in calc.iter_building_rows()]
+            self.assertNotIn('building_output_info_list', vars(calc))
+            legacy = calc.building_output_info_list
+        self.assertEqual(ordinary['processed_data']['workforce_population'], 0)
+        self.assertNotIn('workforce_population', ordinary['metric_issues'])
+        self.assertIsNone(ordinary['processed_data']['per_capita_profit'])
+        self.assertIs(ordinary['metric_issues']['per_capita_profit'], MissingReason.NO_WORKFORCE)
+        self.assertIs(ordinary['metric_issues']['rate_of_return'], MissingReason.NONPOSITIVE_INPUT)
+        self.assertIs(ordinary['metric_issues']['per_cc_profit'], MissingReason.ZERO_CONSTRUCTION)
+        self.assertIsNone(recruit['processed_data']['workforce_population'])
+        self.assertIs(recruit['metric_issues']['per_capita_profit'], MissingReason.UNKNOWN_UNIT_SIZE)
+        self.assertEqual(legacy[0][1][0]['processed_data']['per_capita_profit'], 'Null')
+        self.assertEqual(legacy[1][1][0]['processed_data']['workforce_population'], '需单位规模数据')
+
     def test_output_directory_conflict_has_nonzero_status(self):
         self.config.output.write_text('existing file')
         status, log = self.export()

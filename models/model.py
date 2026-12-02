@@ -25,35 +25,12 @@ class GameObject(BaseGameObject):
 
 
 @dataclass
-class Attribute:
-    name: str
-    location: tuple
-
-
-@dataclass
-class ModifierBlock(Attribute):
-    value: dict
-
-
-@dataclass
-class BuildingModifier(Attribute):
-    workforce_scaled: ModifierBlock
-    level_scaled: ModifierBlock
-    unscaled: ModifierBlock
-
-
-@dataclass
-class Modifier(Attribute):
-    value: int | float
-
-
-@dataclass
 class PM(GameObject):
     unlocking_technologies: list
     unlocking_production_methods: list
     unlocking_principles: list
     unlocking_identity: str
-    building_modifiers: BuildingModifier
+    building_modifiers: dict[str, dict[str, int | float]]
 
 
 @dataclass

@@ -92,7 +92,7 @@ def get_pop_types(pop_blocks_dict: dict, loc_dict: dict) -> dict:
             path=pop_blocks_dict[pop_type].path,
             obj_type=pop_blocks_dict[pop_type].obj_type,
             wage_weight=error.get_attribute(pop_blocks_dict[pop_type], s.WAGE_WEIGHT, 0, (int, float)),
-            subsistence_income=error.has_attribute(pop_blocks_dict[pop_type], s.SUBSISTENCE_INCOME, False)
+            subsistence_income=error.boolean_attribute(pop_blocks_dict[pop_type], s.SUBSISTENCE_INCOME)
         )
         for pop_type in pop_blocks_dict
     }
@@ -141,7 +141,7 @@ def get_pmgs(pmg_blocks_dict: dict, loc_dict: dict) -> dict:
     }
 
 
-def get_pms(pm_blocks_dict: dict, loc_dict: dict) -> dict:
+def get_pms(pm_blocks_dict: dict, loc_dict: dict, modifiers: dict) -> dict:
     return {
         pm: mm.PM(
             loc_key=pm,
@@ -152,26 +152,10 @@ def get_pms(pm_blocks_dict: dict, loc_dict: dict) -> dict:
             unlocking_production_methods=declared_references(pm_blocks_dict[pm], s.UNLOCKING_PRODUCTION_METHODS),
             unlocking_principles=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_PRINCIPLES, [], list, False),
             unlocking_identity=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_IDENTITY, '', str, False),
-            building_modifiers=get_building_modifiers(pm_blocks_dict[pm]),
+            building_modifiers=modifiers[pm].building,
         )
         for pm in pm_blocks_dict
     }
-
-
-def get_building_modifiers(pm_info: mm.RawGameObject) -> mm.BuildingModifier:
-    building_modifier_info = create_sub_raw_game_object(
-        'building_modifiers',
-        error.get_attribute(pm_info, attribute=s.BUILDING_MODIFIERS, value={}, value_type=dict, show_error=False),
-        pm_info
-    )
-    location = (pm_info.obj_type, pm_info.loc_key, 'building_modifiers')
-    return mm.BuildingModifier(
-        name='building_modifiers',
-        location=location,
-        workforce_scaled=get_modifier_block('workforce_scaled', location, building_modifier_info),
-        level_scaled=get_modifier_block('level_scaled', location, building_modifier_info),
-        unscaled=get_modifier_block('unscaled', location, building_modifier_info)
-    )
 
 
 def get_objs(obj_blocks_dict: dict, loc_dict: dict) -> dict:
@@ -184,39 +168,3 @@ def get_objs(obj_blocks_dict: dict, loc_dict: dict) -> dict:
         )
         for obj in obj_blocks_dict
     }
-
-
-def create_sub_raw_game_object(loc_key: str, block, father_info: mm.RawGameObject) -> mm.RawGameObject:
-    return mm.RawGameObject(
-        loc_key=loc_key,
-        block=block,
-        text='',
-        path=father_info.path,
-        obj_type=f"{father_info.obj_type}.{father_info.loc_key}"
-    )
-
-
-def get_modifier_block(name: str, location: tuple, parent_info) -> mm.ModifierBlock:
-    """
-    仅用于提取building_modifiers的三个属性
-    """
-    modifier_block = create_sub_raw_game_object(
-        name,
-        error.get_attribute(parent_info, attribute=name, value={}, value_type=dict,
-                            show_error=False),
-        parent_info
-    )
-    modifier_block = error.check_modifier_dict_value(modifier_block)
-    modifiers_dict = {
-        modifier: mm.Modifier(
-            name=modifier,
-            location=location + (name, modifier),
-            value=value
-        )
-        for modifier, value in modifier_block.items()
-    }
-    return mm.ModifierBlock(
-        name=name,
-        location=location + (name,),
-        value=modifiers_dict
-    )

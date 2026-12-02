@@ -85,12 +85,14 @@ def can_not_parse(*object_names, value=None):
 
 # ------------------------------------------------------------------------------------------
 
-def has_attribute(obj_info, attribute: str, show_error=True) -> bool:  # TODO 函数行为待进一步确认
-    if attribute in obj_info.block:
-        return True
-    else:
-        return lack_attribute(obj_info.obj_type, obj_info.loc_key, attribute=attribute,
-                              value=False, show_error=show_error)
+def boolean_attribute(obj, key):
+    value = obj.block.get(key, 'no')
+    if isinstance(value, list) and value:
+        print(f"提醒：{obj.path} {obj.loc_key}.{key} 重复赋值，采用最后一项")
+        value = value[-1]
+    if value not in ('yes', 'no'):
+        print(f"提醒：{obj.path} {obj.loc_key}.{key} 需要 yes/no，收到 {value}，按 no 处理")
+    return value == 'yes'
 
 
 def get_attribute(obj_info, attribute: str, value, value_type, show_error=True):
@@ -121,32 +123,6 @@ def check_attribute_value(*object_names, attribute_value, value, value_type, sho
         return assumption_value(error_info, value)
     wrong_type(*object_names, attribute_value, obj_type=value_type)
     return value
-
-
-def check_modifier_dict_value(obj_info) -> dict:
-    """
-    保证修正字典是值只能是int或者float
-    """
-    modifier_dict = {}
-    for key, value in obj_info.block.items():
-        if isinstance(value, (int, float)):
-            modifier_dict[key] = value
-        elif isinstance(value, list):
-            total = 0
-            all_numeric = True
-            for item in value:
-                if isinstance(item, (int | float)):
-                    total += item
-                else:
-                    print(f"错误：修正的值异常，{obj_info.obj_type}.{obj_info.loc_key}.{key}.{item}")
-                    all_numeric = False
-            if all_numeric:
-                print(f"提醒：修正可合并，{obj_info.obj_type}.{obj_info.loc_key}.{key}")
-            modifier_dict[key] = total
-        else:
-            error_info = f"错误：修正的值异常，{obj_info.obj_type}.{obj_info.loc_key}.{key}.{value}"
-            modifier_dict[key] = assumption_value(error_info, 0)
-    return modifier_dict
 
 
 def find_numeric_value(obj, attribute, var_dict: dict) -> int | float:

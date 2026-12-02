@@ -30,11 +30,12 @@ class OverviewTests(unittest.TestCase):
         rules = {'buildings': {'历史': ['special']}, 'production_methods': {'地区': ['limited']}}
         data = [(building('special'), [row('normal', 100)]),
                 (building('regular'), [row('limited', 90), row('normal', 5), row('tie', 5)])]
-        result, counts = select_rows(data, rules)
+        result, counts = select_rows(((b, iter(rows)) for b, rows in data), rules)
         self.assertEqual([(r['建筑键'], r['方式键']) for r in result], [('regular', ('normal',))])
         self.assertEqual((counts['rows_from_blocked_buildings'], counts['rows_with_blocked_methods']), (1, 1))
         self.assertEqual([len(rows) for _, rows in data], [1, 3])
         self.assertEqual(data[1][1][0]['processed_data']['per_capita_profit'], 90)
+        self.assertEqual(counts['input_rows'], 4)
 
     def test_rank_by_baseline_keep_distinct_improvements_then_conditional_only(self):
         data = [(building('b'), [row('base',5), row('improved',30,'p1'), row('other',20,'p2'),

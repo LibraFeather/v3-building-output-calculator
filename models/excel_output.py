@@ -11,6 +11,7 @@ from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils import get_column_letter
 
 from models.method_details import EXTRA_HEADERS
+from models.metrics import table_metrics
 from utils import error
 
 
@@ -201,7 +202,7 @@ class ExcelOutput:
             labels = list(methods.values())
             if not detail:
                 summary.start_building(building, name, labels)
-            metrics = {k: excel_value(v) for k, v in (row['processed_data'] | row['other_data']).items()}
+            metrics = {k: excel_value(v) for k, v in (table_metrics(row) | row['other_data']).items()}
             goods = {k: excel_value(v) for k, v in row['goods_data'].items() if v != 0}
             summary.append(labels, metrics, goods)
             used_goods.update(goods)

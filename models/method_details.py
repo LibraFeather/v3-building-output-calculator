@@ -31,7 +31,6 @@ TRAINING_HEADERS = {
     'workforce_scaled': '训练率加成（随就业）',
 }
 EXTRA_HEADERS = CONDITION_HEADERS | COUNTRY_OUTPUTS | TRAINING_HEADERS
-SIZE_REQUIRED = '需单位规模数据'
 
 
 @dataclass
@@ -66,6 +65,8 @@ def reference_keys(raw, field_name):
 
 
 def mappings(raw, value, field_name):
+    if isinstance(value, list) and len(value) > 1:
+        print(f"提醒：{raw.path} {raw.loc_key}.{field_name} 重复声明，合并有效脚本块")
     for block in entries(value):
         if isinstance(block, dict):
             yield block
@@ -73,10 +74,10 @@ def mappings(raw, value, field_name):
             print(f"提醒：{raw.path} {raw.loc_key}.{field_name} 需要脚本块，跳过 {block}")
 
 
-def numeric_value(raw, number, field_name, nonnegative=False):
+def numeric_value(raw, number, field_name, nonnegative=False, allow_nonfinite=False):
     if type(number) in (int, float):
         try:
-            valid = isfinite(number)
+            valid = allow_nonfinite or isfinite(number)
         except OverflowError:
             valid = False
         if valid and (not nonnegative or number >= 0):
@@ -85,24 +86,41 @@ def numeric_value(raw, number, field_name, nonnegative=False):
     return None
 
 
-def read_effects(raw):
-    effects = Counter()
-    for scope in ('country_modifiers', 'building_modifiers'):
-        for block in mappings(raw, raw.block.get(scope, []), scope):
-            for scale in TRAINING_HEADERS:
-                for mods in mappings(raw, block.get(scale, []), f'{scope}.{scale}'):
-                    for key, value in mods.items():
-                        if scope == 'country_modifiers' and key in COUNTRY_OUTPUTS:
-                            column = key
-                        elif scope == 'building_modifiers' and key == 'building_training_rate_add':
-                            column = scale
-                        else:
-                            continue
-                        for number in entries(value):
-                            amount = numeric_value(raw, number, key)
-                            if amount is not None:
-                                effects[column] += amount
-    return effects
+@dataclass
+class MethodModifiers:
+    building: dict = field(default_factory=dict)
+    effects: Counter = field(default_factory=Counter)
+
+
+def modifier_declarations(raw, scope):
+    for block in mappings(raw, raw.block.get(scope, []), scope):
+        for scale in TRAINING_HEADERS:
+            path = f'{scope}.{scale}'
+            for mods in mappings(raw, block.get(scale, []), path):
+                for key, value in mods.items():
+                    yield scale, key, value
+
+
+def read_modifiers(raw):
+    """Merge repeated scope, scale and numeric declarations in source order."""
+    result = MethodModifiers()
+    for scope in ('building_modifiers', 'country_modifiers'):
+        for scale, key, value in modifier_declarations(raw, scope):
+            if scope == 'country_modifiers':
+                if key not in COUNTRY_OUTPUTS:
+                    continue
+                target, column = result.effects, key
+            elif key == 'building_training_rate_add':
+                target, column = result.effects, scale
+            else:
+                target, column = result.building.setdefault(scale, Counter()), key
+            path = f'{scope}.{scale}.{key}'
+            for number in entries(value):
+                # Goods can overflow; their historical display is handled at export.
+                amount = numeric_value(raw, number, path, allow_nonfinite=target is not result.effects)
+                if amount is not None:
+                    target[column] += amount
+    return result
 
 
 def read_laws(raw, details, laws, label):
@@ -140,7 +158,7 @@ def profession_weights(raw, label):
     return ' / '.join(parts)
 
 
-def read_method_details(methods, names, laws):
+def read_method_details(methods, names, laws, modifiers):
     def label(key):
         # Excel cannot render the inline icons used in the game's localization.
         text = re.sub(r'@[\w.-]+!|\[Nbsp\]', '', names.get(key, key)).strip()
@@ -149,7 +167,7 @@ def read_method_details(methods, names, laws):
     result = {}
     replaced_by = defaultdict(list)
     for key, raw in methods.items():
-        details = MethodDetails(effects=read_effects(raw))
+        details = MethodDetails(effects=modifiers[key].effects)
         result[key] = details
         read_laws(raw, details, laws, label)
         for field_name in REFERENCE_HEADERS:

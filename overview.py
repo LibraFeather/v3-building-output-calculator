@@ -47,13 +47,15 @@ def select_rows(buildings, rules):
     counts = Counter()
     for building, rows in buildings:
         counts['input_buildings'] += 1
-        counts['input_rows'] += len(rows)
         if building.loc_key in blocked_buildings:
             counts['blocked_buildings'] += 1
-            counts['rows_from_blocked_buildings'] += len(rows)
+            blocked_count = sum(1 for _ in rows)
+            counts['rows_from_blocked_buildings'] += blocked_count
+            counts['input_rows'] += blocked_count
             continue
         best = {}
         for row in rows:
+            counts['input_rows'] += 1
             methods = list(row['pm_data'].values())
             if any(pm.loc_key in blocked_methods for pm in methods):
                 counts['rows_with_blocked_methods'] += 1
@@ -113,14 +115,13 @@ def generate(game, png):
     rules = json.loads(RULES.read_text(encoding='utf-8'))
     # Read vanilla at base prices. No Mod folder, Excel input or export calls.
     calc = Calculator(RunConfig(vanilla=game, mod=None, output=png.parent))
-    buildings = calc.building_output_info_list
-    known_buildings = {b.loc_key for b, _ in buildings}
-    known_methods = {pm.loc_key for b, _ in buildings for group in b.pmgs for pm in group.pms}
+    known_buildings = set(calc.building_info_tree)
+    known_methods = {pm.loc_key for b in calc.building_info_tree.values() for group in b.pmgs for pm in group.pms}
     for kind, known in [('buildings', known_buildings), ('production_methods', known_methods)]:
         missing = blocked_keys(rules[kind]) - known
         if missing:
             print(f"请复核黑名单，本次输入未找到 {kind} 条目：{', '.join(sorted(missing))}")
-    rows, counts = select_rows(buildings, rules)
+    rows, counts = select_rows(calc.iter_building_rows(), rules)
     render(rows, counts, png, rules['reviewed_version'])
     return counts
 

@@ -6,6 +6,7 @@ import json
 import unittest
 
 from models.model import RawGameObject
+from models.method_details import read_modifiers
 from utils import error, textproc
 
 
@@ -25,9 +26,9 @@ class ScriptTests(unittest.TestCase):
         self.assertIn('sample.txt', messages.getvalue())
 
     def test_unknown_numeric_item_keeps_valid_siblings(self):
-        obj = RawGameObject('mod.txt', 'pm', 'pm_test', {'goods_output_grain_add': [2, 'unknown', 3]}, '')
+        obj = RawGameObject('mod.txt', 'pm', 'pm_test', {'building_modifiers': {'level_scaled': {'goods_output_grain_add': [2, 'unknown', 3]}}}, '')
         with redirect_stdout(StringIO()) as messages:
-            result = error.check_modifier_dict_value(obj)
+            result = read_modifiers(obj).building['level_scaled']
         self.assertEqual(result, {'goods_output_grain_add': 5})
         self.assertIn('unknown', messages.getvalue())
 

@@ -356,23 +356,3 @@ def parse_modifier(*object_names, modifier_name: str) -> dict | None:
             return None
         case _:
             return error.can_not_parse(*object_names, modifier_name)
-
-
-def parse_modifiers_dict(*object_names, modifiers_dict: dict, ) -> dict:
-    modifier_info_dict = {}
-    for modifier in modifiers_dict.values():
-        modifier_info = parse_modifier(*object_names, modifier_name=modifier.name)
-        if modifier_info is None:
-            continue
-        modifier_info['value'] = modifier.value
-        modifier_info_dict[modifier.name] = modifier_info
-    return modifier_info_dict
-
-
-def calibrate_modifier_dict(modifier_dict: dict) -> dict:
-    for modifier, value in modifier_dict.items():
-        if isinstance(value, list):
-            modifier_dict[modifier] = float(sum(value))
-    return modifier_dict
-
-# ------------------------------------------------------------------------------------------
