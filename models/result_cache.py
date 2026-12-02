@@ -12,6 +12,7 @@ import json
 import sys
 
 from models.calculator import Calculator
+from models.method_details import MethodDetails
 from models.metrics import MissingReason
 from models.model import Info
 from utils.config_loader import application_dir
@@ -20,8 +21,8 @@ from utils.pathproc import GameFiles
 
 
 # Bump when calculation semantics, the stored fields or their decoding change.
-CACHE_VERSION = 1
-Method = namedtuple('Method', 'loc_key loc_value unlocking_principles')
+CACHE_VERSION = 2
+Method = namedtuple('Method', 'loc_key loc_value unlocking_principles details')
 Group = namedtuple('Group', 'loc_key loc_value pms')
 Building = namedtuple('Building', 'loc_key loc_value display_bg pmgs')
 
@@ -65,7 +66,8 @@ def label(obj):
 def building_metadata(building):
     groups = []
     for group in building.pmgs:
-        methods = [[*label(pm), [label(p) for p in pm.unlocking_principles]] for pm in group.pms]
+        methods = [[*label(pm), [label(p) for p in pm.unlocking_principles],
+                    sorted(pm.details.required_laws), sorted(pm.details.banned_laws)] for pm in group.pms]
         groups.append([*label(group), methods])
     return [*label(building), label(building.display_bg), groups]
 
@@ -74,7 +76,9 @@ def restore_building(record):
     key, name, bg, group_data = record
     groups = []
     for group_key, group_name, method_data in group_data:
-        methods = [Method(k, n, [Info(*p) for p in principles]) for k, n, principles in method_data]
+        methods = [Method(k, n, [Info(*p) for p in principles],
+                          MethodDetails(required_laws=frozenset(required), banned_laws=frozenset(banned)))
+                   for k, n, principles, required, banned in method_data]
         groups.append(Group(group_key, group_name, methods))
     return Building(key, name, Info(*bg), groups)
 

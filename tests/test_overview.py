@@ -2,7 +2,8 @@ from pathlib import Path
 from types import SimpleNamespace as Obj
 import unittest
 
-from overview import COLOR_SCALES, generate, metric_colors, select_rows
+from models.method_details import MethodDetails
+from overview import BASE_LAW, COLOR_SCALES, generate, metric_colors, select_rows
 
 
 def building(key):
@@ -10,9 +11,10 @@ def building(key):
                pmgs=[Obj(loc_key='base', loc_value='基础')])
 
 
-def row(key, score, principle=None):
+def row(key, score, principle=None, *, required=(), banned=()):
     requirements = [Obj(loc_key=principle, loc_value='同名原则')] if principle else []
-    pm = Obj(loc_key=key, loc_value='同名方式', unlocking_principles=requirements)
+    pm = Obj(loc_key=key, loc_value='同名方式', unlocking_principles=requirements,
+             details=MethodDetails(required_laws=frozenset(required), banned_laws=frozenset(banned)))
     return {'pm_data': {'base': pm}, 'processed_data': {'per_capita_profit': score}}
 
 
@@ -44,8 +46,38 @@ class OverviewTests(unittest.TestCase):
                 (building('c'), [row('zero',0), row('unavailable','需单位规模数据'), row('only',80,'p2')])]
         rows, counts = select_rows(data, {'buildings': {}, 'production_methods': {}})
         self.assertEqual([(r['建筑键'], r['排名'], r['人均利润']) for r in rows], [
-            ('a','1',10), ('b','2',5), ('b','增益',30), ('b','增益',20), ('c','附',80)])
+            ('a','1',10), ('b','2',5), ('b','原则增益',30), ('b','原则增益',20), ('c','附',80)])
         self.assertEqual((counts['main'], counts['extras'], counts['conditional_rows']), (2,2,1))
+
+    def test_law_gains_and_joint_gains_are_strict_and_merged_by_method(self):
+        laws = ('law_slave_trade', 'law_legacy_slavery')
+        blocked = (BASE_LAW, 'law_debt_slavery', 'law_colonial_slavery')
+        data = [(building('sugar'), [
+            row('regular', 10), row('p', 15, 'principle'), row('violence', 20, banned=blocked),
+            row('joint', 25, 'principle', required=laws),
+            row('tie_joint', 20, 'other', required=laws),
+            row('lower_joint', 14, 'principle', required=('law_debt_slavery',)),
+            row('impossible', 1000, required=laws, banned=laws),
+        ]), (building('elsewhere'), [row('base', 16)])]
+        rows, counts = select_rows(data, {'buildings': {}, 'production_methods': {}})
+        self.assertEqual([(r['方式键'][0], r['排名']) for r in rows], [
+            ('base', '1'), ('regular', '2'), ('joint', '法律＋原则增益'),
+            ('violence', '法律增益'), ('p', '原则增益')])
+        self.assertEqual(rows[1]['方案'], '禁止蓄奴 · 无原则')
+        self.assertEqual(rows[2]['方案'], '奴隶贸易 或 遗留奴隶制 · 同名原则')
+        self.assertEqual(rows[3]['方案'], '奴隶贸易 或 遗留奴隶制 · 无原则')
+        self.assertEqual(counts['extras'], 3)
+
+    def test_mixed_law_alternatives_and_positive_conditional_only(self):
+        mixed = row('mixed', 8, required=('law_slave_trade', 'outside_group'))
+        restricted = row('restricted', 9, required=('law_slave_trade', 'outside_group'))
+        restricted['pm_data']['g2'] = row('other', 0, banned=('outside_group',))['pm_data']['base']
+        data = [(building('a'), [mixed, restricted]),
+                (building('b'), [row('loss', 0), row('debt', 10, required=('law_debt_slavery',))])]
+        rows, counts = select_rows(data, {'buildings': {}, 'production_methods': {}})
+        self.assertEqual([(r['排名'], r['方案']) for r in rows], [
+            ('1', '禁止蓄奴 · 无原则'), ('法律增益', '奴隶贸易 · 无原则'), ('附', '债务奴隶制 · 无原则')])
+        self.assertEqual(counts['conditional_rows'], 1)
 
     def test_refuses_excel_as_a_chart_destination(self):
         with self.assertRaisesRegex(ValueError, 'PNG'):

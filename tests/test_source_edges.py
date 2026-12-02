@@ -506,6 +506,30 @@ class SourceEdges(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'OUTPUT_MODE'):
             RunConfig.load(self.root, self.root)
 
+    def test_warm_chart_preserves_method_laws_and_matches_live_calculation(self):
+        import overview
+        from models.calculator import Calculator
+        self.fixture('laws', 'law_slavery_banned = { } law_debt_slavery = { } law_slave_trade = { }')
+        self.fixture('production_method_groups', 'profit = { production_methods = { standard restricted } }')
+        self.fixture('pop_types', 'workers = { wage_weight = 1 }')
+        template = """building_modifiers = { workforce_scaled = {
+            goods_output_profit_add = QUANTITY building_employment_workers_add = 10 } }"""
+        self.fixture('production_methods',
+                     'standard = { ' + template.replace('QUANTITY', '2') + ' } restricted = { '
+                     + 'unlocking_laws = { law_debt_slavery law_slave_trade } disallowing_laws = { law_debt_slavery } '
+                     + template.replace('QUANTITY', '4') + ' }')
+        self.config.vanilla, self.config.mod = self.mod, None
+        self.assertEqual(self.export()[0], 0)
+        rules = {'buildings': {}, 'production_methods': {}}
+        with redirect_stdout(StringIO()):
+            live, _ = overview.select_rows(Calculator(self.config).iter_building_rows(), rules)
+            with patch('models.result_cache.Calculator', side_effect=AssertionError('unexpected cache miss')), \
+                    patch.object(overview, 'render') as render:
+                overview.generate(self.mod, self.root / 'chart.png')
+        self.assertEqual(live, render.call_args.args[0])
+        self.assertEqual([(r['方式键'], r['方案']) for r in live],
+                         [(('standard',), '禁止蓄奴 · 无原则'), (('restricted',), '奴隶贸易 · 无原则')])
+
     def test_overview_entry_streams_without_materializing_or_writing_excel(self):
         from unittest.mock import PropertyMock
         import overview

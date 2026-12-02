@@ -13,6 +13,15 @@ from utils.config_loader import application_dir
 
 RULES = application_dir() / 'config' / 'overview_blacklist.json'
 SCORE = '人均利润'
+BASE_LAW = 'law_slavery_banned'
+# Vanilla 1.15.2, lawgroup_slavery. Other law groups are not fixed by the chart.
+SLAVERY_LAWS = {
+    BASE_LAW: '禁止蓄奴',
+    'law_slave_trade': '奴隶贸易',
+    'law_legacy_slavery': '遗留奴隶制',
+    'law_debt_slavery': '债务奴隶制',
+    'law_colonial_slavery': '殖民地奴隶制',
+}
 COLOR_SCALES = {
     SCORE: ((244, 142, 130), (255, 232, 156), (107, 193, 135)),
     '回报率': ((245, 151, 153), (249, 247, 244), (119, 170, 220)),
@@ -41,6 +50,75 @@ def blocked_keys(groups):
     return {key for keys in groups.values() for key in keys}
 
 
+def available_slavery_laws(methods):
+    banned = set().union(*(pm.details.banned_laws for pm in methods))
+    allowed = SLAVERY_LAWS.keys() - banned
+    for pm in methods:
+        required = pm.details.required_laws
+        if required:
+            choices = required - banned
+            # A surviving alternative from another group can satisfy this OR-clause.
+            if choices <= SLAVERY_LAWS.keys():
+                allowed.intersection_update(choices)
+    return allowed
+
+
+def principle_conditions(methods):
+    clauses = {}
+    for pm in methods:
+        if pm.unlocking_principles:
+            choices = sorted((p.loc_key, p.loc_value) for p in pm.unlocking_principles)
+            text = ' 或 '.join(v for _, v in choices)
+            clauses[tuple(k for k, _ in choices)] = f'（{text}）' if len(choices) > 1 else text
+    # A required clause A already satisfies a broader clause (A or B).
+    key = tuple(sorted(k for k in clauses if not any(set(other) < set(k) for other in clauses)))
+    return key, ' 且 '.join(clauses[k] for k in key) or '无原则'
+
+
+def implies(stronger, weaker):
+    """Each OR-clause of the weaker requirement follows from a clause of the stronger."""
+    return all(any(set(a).issubset(b) for a in stronger) for b in weaker)
+
+
+def building_scenarios(best):
+    reference = best[BASE_LAW]
+    baseline = reference.get(())
+    variants = {}
+    for law, scenarios in best.items():
+        for principles, row in scenarios.items():
+            if law == BASE_LAW and not principles:
+                continue
+            # Compare with all options unlocked by fewer changes: removing a
+            # principle requirement, restoring the reference law, or doing both.
+            comparisons = [other for key, other in scenarios.items()
+                           if key != principles and implies(principles, key)]
+            if law != BASE_LAW:
+                comparisons.extend(other for key, other in reference.items() if implies(principles, key))
+            if any(row[SCORE] <= other[SCORE] or isclose(row[SCORE], other[SCORE], rel_tol=1e-12)
+                   for other in comparisons):
+                continue
+            identity = row['方式键']
+            if identity not in variants:
+                variants[identity] = (row, [], principles)
+            variants[identity][1].append(law)
+
+    result = []
+    if baseline:
+        result.append(dict(baseline, 方案='禁止蓄奴 · 无原则'))
+    for row, laws, principles in variants.values():
+        if BASE_LAW in laws:
+            kind = '原则增益'
+        elif principles:
+            kind = '法律＋原则增益'
+        else:
+            kind = '法律增益'
+        law_text = ' 或 '.join(SLAVERY_LAWS[k] for k in laws)
+        result.append(dict(row, 方案=f"{law_text} · {row['方案']}", 排名=kind if baseline else '附'))
+    start = 1 if baseline else 0
+    result[start:] = sorted(result[start:], key=lambda r: -r[SCORE])
+    return baseline, result
+
+
 def select_rows(buildings, rules):
     blocked_buildings = blocked_keys(rules['buildings'])
     blocked_methods = blocked_keys(rules['production_methods'])
@@ -54,7 +132,7 @@ def select_rows(buildings, rules):
             counts['rows_from_blocked_buildings'] += blocked_count
             counts['input_rows'] += blocked_count
             continue
-        best = {}
+        best = {law: {} for law in SLAVERY_LAWS}
         for row in rows:
             counts['input_rows'] += 1
             methods = list(row['pm_data'].values())
@@ -65,44 +143,36 @@ def select_rows(buildings, rules):
             score = metrics['per_capita_profit']
             if not isinstance(score, (int, float)) or not isfinite(score) or score <= 0:
                 continue
-            # Keep alternatives from one method together; independent requirements
-            # from different methods remain separate. Translation never identifies a scenario.
-            requirements = {}
-            for pm in methods:
-                if pm.unlocking_principles:
-                    choices = sorted((p.loc_key, p.loc_value) for p in pm.unlocking_principles)
-                    requirements[tuple(k for k, _ in choices)] = ' 或 '.join(v for _, v in choices)
-            scenario = tuple(sorted(requirements))
-            if scenario in best and score <= best[scenario][SCORE]:
+            scenario, principle_text = principle_conditions(methods)
+            winners = []
+            for law in available_slavery_laws(methods):
+                previous = best[law].get(scenario)
+                if previous is None or score > previous[SCORE]:
+                    winners.append(law)
+            if not winners:
                 continue
             labels = [pm.loc_value for pm in methods]
             slots = summary_methods(building.pmgs, labels, len(labels) > 4)
-            best[scenario] = {
+            candidate = {
                 '建筑': building.loc_value, '类型': building.display_bg.loc_value,
                 '建筑键': building.loc_key, '方式键': tuple(pm.loc_key for pm in methods),
-                '方案': ' 且 '.join(requirements[k] for k in scenario) or '无原则',
+                '方案': principle_text,
                 **slots, **{COLUMN_HEADERS[k]: v for k, v in metrics.items()},
             }
-        baseline = best.pop((), None)
-        variants = sorted(best.values(), key=lambda r: -r[SCORE])
-        if baseline:
-            improved = [r for r in variants if r[SCORE] > baseline[SCORE]
-                        and not isclose(r[SCORE], baseline[SCORE], rel_tol=1e-12)]
-            regular.append([baseline, *improved])
-        elif variants:
-            conditional.append(variants)
+            for law in winners:
+                best[law][scenario] = candidate
+        baseline, result = building_scenarios(best)
+        if result:
+            (regular if baseline else conditional).append(result)
 
     regular.sort(key=lambda group: -group[0][SCORE])
     conditional.sort(key=lambda group: -group[0][SCORE])
     ordered = []
     for rank, group in enumerate(regular, 1):
-        for index, row in enumerate(group):
-            row['排名'] = str(rank) if index == 0 else '增益'
-            ordered.append(row)
+        group[0]['排名'] = str(rank)
+        ordered.extend(group)
     for group in conditional:
-        for row in group:
-            row['排名'] = '附'
-            ordered.append(row)
+        ordered.extend(group)
     counts.update(main=len(regular), extras=sum(len(g)-1 for g in regular),
                   conditional_buildings=len(conditional), conditional_rows=sum(map(len, conditional)))
     return ordered, counts
@@ -181,7 +251,7 @@ def render(rows, counts, target, version):
     d = ImageDraw.Draw(image)
     d.text((left,25),'常规建筑人均利润排行',font=font(44, True),fill='#17394b')
     d.text((width-left,52),f'VICTORIA 3  /  原版规则 {version}',anchor='rm',font=strong,fill='#386274')
-    d.text((left,96),f"主榜 {counts['main']} 种建筑    ·    原则增益 {counts['extras']} 行    ·    按无原则最优解排序，附行紧随对应建筑",font=note,fill='#426173')
+    d.text((left,96),f"主榜 {counts['main']} 种建筑    ·    增益 {counts['extras']} 行    ·    条件附行 {counts['conditional_rows']} 行    ·    按禁止蓄奴、无原则的人均利润排序",font=note,fill='#426173')
     categories = sorted({row['类型'] for row in rows})
     palette = ['#c6ddea','#d1e5cb','#e8d8bd','#b9dedb','#e2d4eb','#f4dbab','#ebcfc8',
                '#d3deef','#d8e4b5','#c4dfcc','#ddd6c1','#bbd3ed','#e1d5bd']
@@ -195,7 +265,7 @@ def render(rows, counts, target, version):
         d.text((x+w/2,top+head/2),title(k),anchor='mm',font=strong,fill='white')
         for i,r in enumerate(rows):
             y = top + head + i*step
-            is_variant = r['排名'] in ('增益','附')
+            is_variant = not r['排名'].isdigit()
             base = ('#f1f7f4' if is_variant else ('#ffffff' if i%2==0 else '#f5f7f7'))
             if k in ('建筑','类型'):
                 base = colors[r['类型']]
@@ -213,8 +283,8 @@ def render(rows, counts, target, version):
             d.line((x,y+step-1,x+w-1,y+step-1),fill='#ccd8d9')
         x += w
         d.line((x-1,top,x-1,height-97),fill='#bacacc')
-    d.text((left,height-74),'一级满员 · 商品基础价 · 人均利润按年折算，未扣工资。无原则方案仍受科技、法律和投入条件约束。色阶从低到高：人均利润 红→黄→绿，回报率 红→白→蓝。',font=note,fill='#405967')
-    d.text((left,height-42),'增益行列出采用原则后的人均利润；同收益只列无原则解。附表示仅有原则方案盈利。零投入的回报率以“—”表示。',font=note,fill='#405967')
+    d.text((left,height-74),'一级满员 · 商品基础价 · 人均利润按年折算，未扣工资。主行固定禁止蓄奴，其他法律、科技和投入条件仍适用。色阶从低到高：人均利润 红→黄→绿，回报率 红→白→蓝。',font=note,fill='#405967')
+    d.text((left,height-42),'增益行显示满足所列条件后的实际人均利润。附表示参照条件下无正收益。零投入的回报率以“—”表示。',font=note,fill='#405967')
     target.parent.mkdir(parents=True, exist_ok=True)
     image.save(target, format='PNG')
 
