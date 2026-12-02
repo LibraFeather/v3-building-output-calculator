@@ -1,9 +1,14 @@
 """Excel presentation of the calculated building combinations."""
 from collections import Counter
+from math import isfinite, isnan
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
+import json
 
-import pandas as pd
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.styles import Alignment, Border, Font, Side
+from openpyxl.utils import get_column_letter
 
 from models.method_details import EXTRA_HEADERS
 from utils import error
@@ -27,6 +32,13 @@ COLUMN_HEADERS = {
     'unlocking_principles': '原则要求',
     **EXTRA_HEADERS
 }
+
+
+def excel_value(value):
+    """Keep pandas' blank/inf conventions when a Mod's arithmetic overflows."""
+    if isinstance(value, float) and not isfinite(value):
+        return '' if isnan(value) else str(value)
+    return value
 
 
 def summary_methods(groups, labels, wide):
@@ -65,9 +77,87 @@ def column_titles(objects, reserved, kind):
     return titles
 
 
+def write_sheet(path, headers, rows, count):
+    if count >= 1048576 or len(headers) > 16384:
+        raise ValueError(f"超过 Excel 单表容量（{count} 行数据，{len(headers)} 列）")
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet('Sheet1')
+    # Supply the known extent for readers that rely on Excel's dimension metadata.
+    sheet.calculate_dimension = lambda: f'A1:{get_column_letter(len(headers))}{count + 1}'
+    edge = Side(style='thin')
+    border = Border(left=edge, right=edge, top=edge, bottom=edge)
+    header_cells = []
+    for title in headers:
+        cell = WriteOnlyCell(sheet, value=title)
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal='center', vertical='top')
+        cell.border = border
+        header_cells.append(cell)
+    try:
+        sheet.append(header_cells)
+        for values in rows:
+            sheet.append(values)
+        # Own the file handle so that failed ZIP writes cannot lock it on Windows.
+        with path.open('wb') as target:
+            book.save(target)
+    finally:
+        # openpyxl normally removes its worksheet XML after a successful ZIP save.
+        writer = sheet._writer
+        if writer is not None and Path(writer.out).exists():
+            try:
+                if not sheet.closed:
+                    sheet.close()
+            finally:
+                writer.cleanup()
+        book.close()
+
+
+class SummaryRows:
+    """Spool compact rows until the final method layout and optional columns are known."""
+
+    def __init__(self, spool, goods):
+        self.spool = spool
+        self.goods = goods
+        self.buildings = []
+        self.max_groups = 0
+        self.narrow_slots = set()
+        self.metrics = set()
+        self.count = 0
+
+    def start_building(self, building, name, labels):
+        self.buildings.append((building, name))
+        self.max_groups = max(self.max_groups, len(labels))
+        if len(labels) <= 4:
+            self.narrow_slots.update(summary_methods(building.pmgs, labels, False))
+
+    def append(self, labels, metrics, goods):
+        self.metrics.update(metrics)
+        record = [len(self.buildings) - 1, labels, metrics, goods]
+        self.spool.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+        self.count += 1
+
+    def save(self, path):
+        wide = self.max_groups > 4
+        slots = (list(range(self.max_groups)) if wide else
+                 [k for k in ('基础', '次要', '自动化', '其他', '其他2') if k in self.narrow_slots])
+        metric_keys = [k for k in COLUMN_HEADERS if k in self.metrics]
+        headers = ['建筑组', '建筑', *slots, *(COLUMN_HEADERS[k] for k in metric_keys), *self.goods.values()]
+
+        def rows():
+            self.spool.seek(0)
+            for line in self.spool:
+                index, labels, metrics, goods = json.loads(line)
+                building, name = self.buildings[index]
+                methods = summary_methods(building.pmgs, labels, wide)
+                yield [building.display_bg.loc_value, name, *(methods.get(k) for k in slots),
+                       *(metrics.get(k) for k in metric_keys), *(goods.get(k, 0) for k in self.goods)]
+
+        write_sheet(path, headers, rows(), self.count)
+
+
 class ExcelOutput:
     def __init__(self, buildings, goods, directory):
-        self.buildings = buildings
+        self.buildings = list(buildings)  # Building metadata and lazy row iterators.
         self.goods = column_titles(goods.values(), COLUMN_HEADERS.values(), "商品")
         self.directory = Path(directory)
 
@@ -78,66 +168,71 @@ class ExcelOutput:
         except OSError as exc:
             print(f"错误：无法创建输出目录 {self.directory}，{exc}")
             return False
-        summary = []
         counts = Counter(building.loc_value for building, _ in self.buildings)
-        wide = max((len(building.pmgs) for building, rows in self.buildings if rows), default=0) > 4
-        for building, rows in self.buildings:
-            name = building.loc_value
-            if counts[name] > 1:
-                name = f"{name}_{building.loc_key}"
-            summary.extend(self._write_building(building, rows, name, wide))
-        if summary:
-            frame = pd.DataFrame(summary)
-            if wide:
-                method_columns = sorted(key for key in frame if isinstance(key, int))
-            else:
-                method_columns = [key for key in ('基础', '次要', '自动化', '其他', '其他2') if key in frame]
-            first = ['建筑组', '建筑', *method_columns]
-            self._write(self._ordered(frame, first), '00_总表.xlsx')
-        else:
-            error.can_not_output('00_总表.xlsx')
-        return bool(summary) and not self.failed
+        filename = '00_总表.xlsx'
+        try:
+            with TemporaryFile(mode='w+t', encoding='utf-8', dir=self.directory) as spool:
+                summary = SummaryRows(spool, self.goods)
+                for building, rows in self.buildings:
+                    name = building.loc_value
+                    if counts[name] > 1:
+                        name = f"{name}_{building.loc_key}"
+                    self._write_building(building, rows, name, summary)
+                if not summary.count:
+                    error.can_not_output(filename)
+                    return False
+                self._write(filename, summary.save)
+        except OSError as exc:
+            print(f"错误：写入总表临时数据失败，{self.directory / filename}，{exc}")
+            return False
+        return not self.failed
 
-    def _write_building(self, building, rows, name, wide):
+    def _write_building(self, building, rows, name, summary):
         group_titles = column_titles(building.pmgs, set(self.goods.values()) | set(COLUMN_HEADERS.values()), "生产方式组")
         duplicates = {g.loc_key: Counter(pm.loc_value for pm in g.pms) for g in building.pmgs}
-        detail, summary = [], []
+        detail = []
+        used_goods = set()
+        metric_keys = set()
         for row in rows:
             methods = {}
             for group, pm in row['pm_data'].items():
                 methods[group_titles[group]] = (f"{pm.loc_value}_{pm.loc_key}"
                                   if duplicates[group][pm.loc_value] > 1 else pm.loc_value)
-            metrics = row['processed_data'] | row['other_data']
+            labels = list(methods.values())
+            if not detail:
+                summary.start_building(building, name, labels)
+            metrics = {k: excel_value(v) for k, v in (row['processed_data'] | row['other_data']).items()}
+            goods = {k: excel_value(v) for k, v in row['goods_data'].items() if v != 0}
+            summary.append(labels, metrics, goods)
+            used_goods.update(goods)
+            metric_keys.update(row['processed_data'])
+            metric_keys.update(k for k in row['other_data'] if metrics[k] not in ('', None))
             values = {COLUMN_HEADERS[key]: value for key, value in metrics.items()}
-            values.update((self.goods[key], value) for key, value in row['goods_data'].items())
+            values.update((self.goods[key], value) for key, value in goods.items())
             detail.append(methods | values)
-            slots = summary_methods(building.pmgs, methods.values(), wide)
-            summary.append({'建筑组': building.display_bg.loc_value, '建筑': name} | slots | values)
         file_label = building.loc_value if len(building.loc_value) <= 50 else 'dummy'
         filename = error.check_filename(f"{building.display_bg.loc_value}_{file_label}_{building.loc_key}.xlsx")
-        if detail:
-            frame = pd.DataFrame(detail)
-            empty = [title for title in self.goods.values() if (frame[title] == 0).all()]
-            other_titles = {COLUMN_HEADERS[key] for row in rows for key in row['other_data']}
-            empty += [title for title in other_titles if (frame[title].isna() | frame[title].eq('')).all()]
-            self._write(self._ordered(frame.drop(columns=empty), group_titles.values()), filename)
-        else:
+        if not detail:
             error.can_not_output(filename)
-        return summary
+            return
+        fixed_columns = [*group_titles.values(), *(COLUMN_HEADERS[k] for k in COLUMN_HEADERS if k in metric_keys)]
+        goods_columns = [title for k, title in self.goods.items() if k in used_goods]
 
-    def _ordered(self, frame, methods):
-        columns = [*methods, *COLUMN_HEADERS.values(), *self.goods.values()]
-        return frame[[column for column in columns if column in frame]]
+        def values():
+            for record in detail:
+                yield [*(record.get(k) for k in fixed_columns), *(record.get(k, 0) for k in goods_columns)]
 
-    def _write(self, frame, filename):
+        self._write(filename, lambda path: write_sheet(path, fixed_columns + goods_columns, values(), len(detail)))
+
+    def _write(self, filename, save):
         target = self.directory / filename
         temporary = None
         try:
             with NamedTemporaryFile(dir=self.directory, suffix='.xlsx', delete=False) as handle:
                 temporary = Path(handle.name)
-            frame.to_excel(temporary, index=False)
+            save(temporary)
             temporary.replace(target)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.failed = True
             print(f"错误：写入失败，{target}，{exc}")
         else:

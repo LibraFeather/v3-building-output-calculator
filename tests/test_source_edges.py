@@ -326,6 +326,88 @@ class SourceEdges(unittest.TestCase):
         for col in ('劳动力总人数', '工资倍率', '人均利润', '利润', '利润/建造力'):
             self.assertEqual(unknown[col], '需单位规模数据')
 
+    def test_late_wide_building_and_optional_metrics_reach_the_summary(self):
+        self.fixture('buildings', """
+            first = { building_group = bg production_method_groups = { group_a } }
+            last = { building_group = bg production_method_groups = { group_a group_b group_c group_d group_e } }
+        """)
+        groups = ['group_a = { production_methods = { plain } }'] + [
+            f'group_{c} = {{ production_methods = {{ pm_{c} }} }}' for c in 'bcde']
+        self.fixture('production_method_groups', ' '.join(groups))
+        self.fixture('production_methods', """
+            plain = { } pm_b = { } pm_c = { } pm_d = { }
+            pm_e = { required_input_goods = profit
+                country_modifiers = { unscaled = { country_construction_add = 0 } }
+                building_modifiers = { workforce_scaled = { goods_output_profit_add = 4 } } }
+        """)
+        self.assertEqual(self.export()[0], 0)
+        first, last = self.table('00_*.xlsx')
+        self.assertEqual(list(first)[:7], ['建筑组', '建筑', 0, 1, 2, 3, 4])
+        self.assertEqual([first[k] for k in range(5)], ['plain', None, None, None, None])
+        self.assertEqual([last[k] for k in range(5)], ['plain', 'pm_b', 'pm_c', 'pm_d', 'pm_e'])
+        self.assertEqual((first['profit_profit'], last['profit_profit']), (0, 4))
+        self.assertEqual((first['建造力'], last['建造力']), (None, 0))
+        self.assertIsNone(first['所需可用商品'])
+        self.assertIn('profit', last['所需可用商品'])
+        self.assertNotIn('profit_profit', self.table('*_first.xlsx')[0])
+        # The wide building becomes empty. Its metadata alone must not change the layout.
+        self.fixture('production_methods', """
+            plain = { } pm_b = { } pm_c = { } pm_d = { }
+            pm_e = { unlocking_production_methods = missing }
+        """)
+        self.assertEqual(self.export()[0], 0)
+        first, = self.table('00_*.xlsx')
+        self.assertEqual(first['基础'], 'plain')
+        self.assertNotIn(0, first)
+
+    def test_spool_failure_preserves_summary_and_removes_temporary_files(self):
+        self.assertEqual(self.export()[0], 0)
+        summary = self.config.output / '00_总表.xlsx'
+        before = summary.read_bytes()
+        with patch('models.excel_output.SummaryRows.append', side_effect=OSError('disk full')):
+            status, log = self.export()
+        self.assertNotEqual(status, 0)
+        self.assertIn(str(summary), log)
+        self.assertEqual(summary.read_bytes(), before)
+        self.assertEqual(len(list(self.config.output.iterdir())), 2)
+        self.assertEqual(self.export()[0], 0)
+
+    def test_all_rows_filtered_preserve_last_summary(self):
+        self.assertEqual(self.export()[0], 0)
+        path = self.config.output / '00_总表.xlsx'
+        before = path.read_bytes()
+        self.fixture('production_methods', 'make = { unlocking_production_methods = missing }')
+        self.assertNotEqual(self.export()[0], 0)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_mod_overflow_has_the_same_excel_values_in_both_tables(self):
+        self.fixture('production_methods', """
+            make = { building_modifiers = { workforce_scaled = {
+                goods_output_profit_add = 1.0e309 goods_input_profit_add = 1.0e309 } } }
+        """)
+        self.assertEqual(self.export()[0], 0)
+        for pattern in ('00_*.xlsx', '*_b1.xlsx'):
+            row, = self.table(pattern)
+            self.assertEqual(row['商品投入总价值'], 'inf')
+            self.assertEqual(row['商品产出总价值'], 'inf')
+            self.assertIsNone(row['利润'])
+            self.assertIsNone(row['profit_profit'])
+
+    def test_repeat_export_and_explicit_result_list(self):
+        from models.calculator import Calculator
+        with redirect_stdout(StringIO()):
+            calc = Calculator(self.config)
+            self.assertTrue(calc.output())
+            expected = self.table('00_*.xlsx')
+            self.assertTrue(calc.output())
+            self.assertEqual(self.table('00_*.xlsx'), expected)
+            self.assertNotIn('building_output_info_list', vars(calc))
+            rows = calc.building_output_info_list[0][1]
+            self.assertEqual(rows[0]['goods_data']['profit'], 4)
+            rows[0]['processed_data']['profit'] = 22
+            self.assertTrue(calc.output())
+            self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 22)
+
     def test_output_directory_conflict_has_nonzero_status(self):
         self.config.output.write_text('existing file')
         status, log = self.export()
@@ -339,20 +421,54 @@ class SourceEdges(unittest.TestCase):
         prior = summary.read_bytes()
         detail = next(self.config.output.glob('*_b1.xlsx'))
         detail.unlink()
-        from pandas import DataFrame
-        save = DataFrame.to_excel
-        def simulate_write_failure(frame, path, **kwargs):
-            if '建筑' in frame.columns:
-                Path(path).write_bytes(b'incomplete workbook')
+        from openpyxl import Workbook
+        save = Workbook.save
+        saves = 0
+
+        def simulate_write_failure(book, target):
+            nonlocal saves
+            saves += 1
+            if saves == 2:  # The detail has been saved; fail partway through the summary.
+                target.write(b'incomplete workbook')
                 raise OSError('simulated disk failure')
-            return save(frame, path, **kwargs)
-        with patch.object(DataFrame, 'to_excel', simulate_write_failure):
+            return save(book, target)
+        scratch = self.root / 'xml'
+        scratch.mkdir()
+        with patch('tempfile.tempdir', str(scratch)), patch.object(Workbook, 'save', simulate_write_failure):
             status, log = self.export()
         self.assertNotEqual(status, 0)
         self.assertIn(summary.name, log)
+        self.assertEqual(list(scratch.iterdir()), [])
         self.assertEqual(summary.read_bytes(), prior)
         self.assertTrue(detail.is_file())
         self.assertEqual(len(list(self.config.output.iterdir())), 2)
+
+    def test_locked_detail_does_not_block_other_workbooks(self):
+        self.fixture('buildings', """
+            b1 = { building_group = bg production_method_groups = { profit } }
+            b2 = { building_group = bg production_method_groups = { profit } }
+        """)
+        self.assertEqual(self.export()[0], 0)
+        locked, = self.config.output.glob('*_b1.xlsx')
+        before = locked.read_bytes()
+        self.fixture('production_methods', """
+            make = { building_modifiers = { workforce_scaled = { goods_output_profit_add = 7 } } }
+        """)
+        replace = Path.replace
+
+        def fail_locked(path, target):
+            if target == locked:
+                raise PermissionError('locked')
+            return replace(path, target)
+
+        with patch.object(Path, 'replace', fail_locked):
+            status, log = self.export()
+        self.assertNotEqual(status, 0)
+        self.assertIn(str(locked), log)
+        self.assertEqual(locked.read_bytes(), before)
+        self.assertEqual(self.table('*_b2.xlsx')[0]['利润'], 21)
+        self.assertEqual([r['利润'] for r in self.table('00_*.xlsx')], [21, 21])
+        self.assertEqual(len(list(self.config.output.iterdir())), 3)
 
     def test_invalid_language_falls_back(self):
         directory = self.root / 'config'

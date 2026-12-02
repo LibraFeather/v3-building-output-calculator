@@ -3,6 +3,7 @@
 """
 import itertools
 from collections import Counter
+from functools import cached_property
 
 from models.method_details import SIZE_REQUIRED, combination_details
 from models.tree import BuildingInfoTree
@@ -20,11 +21,9 @@ class Calculator:
         self.pop_type_info = info_tree.obj.pop_types
 
         self.building_info_tree = info_tree.buildings_info
-        self.building_output_info_list = self.__generate_building_output_info_list()
 
     # ------------------------------------------------------------------------------------------
-    def __generate_one_line_data_list_for_single_building(self, building) -> list:
-        one_line_data_list = []
+    def __iter_rows(self, building):
         combinations = itertools.product(*(pmg.pms for pmg in building.pmgs))
 
         group_keys = [group.loc_key for group in building.pmgs]
@@ -44,8 +43,7 @@ class Calculator:
 
             one_line_data = self.__generate_one_line_data(dict(zip(group_keys, combination)), building)
             one_line_data = self.__calculate_data(one_line_data, building)
-            one_line_data_list.append(one_line_data)
-        return one_line_data_list
+            yield one_line_data
 
     def __generate_one_line_data(self, pmg_to_combination_map: dict, building) -> dict:
         def check_workforce_positive(workforce_dict: dict) -> dict:
@@ -172,8 +170,7 @@ class Calculator:
         return one_line_data
 
     # ------------------------------------------------------------------------------------------
-    def __generate_building_output_info_list(self) -> list:
-        result = []
+    def __building_batches(self):
         limit = self.config.max_combinations_per_building
         for building in self.building_info_tree.values():
             # A later empty group makes the whole product empty, even after a large prefix.
@@ -187,9 +184,15 @@ class Calculator:
                 print(f"提醒：{building.loc_value}（{building.loc_key}）至少有 {count} 个候选组合，"
                       f"超过上限 {limit}，已跳过该建筑。可修改 MAX_COMBINATIONS_PER_BUILDING。")
                 continue
-            rows = self.__generate_one_line_data_list_for_single_building(building)
-            result.append((building, rows))
-        return result
+            yield building, self.__iter_rows(building)
+
+    @cached_property
+    def building_output_info_list(self) -> list:
+        """Materialize only for callers that explicitly request the editable row list."""
+        return [(b, list(rows)) for b, rows in self.__building_batches()]
 
     def output(self):
-        return ExcelOutput(self.building_output_info_list, self.goods_info, self.config.output).write()
+        batches = self.__dict__.get('building_output_info_list')
+        if batches is None:
+            batches = self.__building_batches()
+        return ExcelOutput(batches, self.goods_info, self.config.output).write()
