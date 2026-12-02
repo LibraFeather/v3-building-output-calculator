@@ -20,6 +20,9 @@ class RunConfig:
     warnings: dict = field(default_factory=dict)
     max_combinations_per_building: int = DEFAULT_MAX_COMBINATIONS
 
+    def price_overrides(self):
+        return {key: value for key, value in self.prices.items() if value != 1}
+
     @classmethod
     def load(cls, app_dir=None, work_dir=None):
         directory = (Path(app_dir) if app_dir else application_dir()) / 'config'

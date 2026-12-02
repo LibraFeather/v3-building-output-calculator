@@ -5,7 +5,7 @@ from math import isclose, isfinite
 from pathlib import Path
 import json
 
-from models.calculator import Calculator
+from models.result_cache import export_results
 from models.excel_output import COLUMN_HEADERS, summary_methods
 from utils.config import RunConfig
 
@@ -114,14 +114,14 @@ def generate(game, png):
         raise ValueError('请输入原版安装目录内含 common 和 localization 的 game 文件夹。')
     rules = json.loads(RULES.read_text(encoding='utf-8'))
     # Read vanilla at base prices. No Mod folder, Excel input or export calls.
-    calc = Calculator(RunConfig(vanilla=game, mod=None, output=png.parent))
-    known_buildings = set(calc.building_info_tree)
-    known_methods = {pm.loc_key for b in calc.building_info_tree.values() for group in b.pmgs for pm in group.pms}
-    for kind, known in [('buildings', known_buildings), ('production_methods', known_methods)]:
-        missing = blocked_keys(rules[kind]) - known
-        if missing:
-            print(f"请复核黑名单，本次输入未找到 {kind} 条目：{', '.join(sorted(missing))}")
-    rows, counts = select_rows(calc.iter_building_rows(), rules)
+    with export_results(RunConfig(vanilla=game, mod=None, output=png.parent)) as calc:
+        known_buildings = set(calc.building_info_tree)
+        known_methods = {pm.loc_key for b in calc.building_info_tree.values() for group in b.pmgs for pm in group.pms}
+        for kind, known in [('buildings', known_buildings), ('production_methods', known_methods)]:
+            missing = blocked_keys(rules[kind]) - known
+            if missing:
+                print(f"请复核黑名单，本次输入未找到 {kind} 条目：{', '.join(sorted(missing))}")
+        rows, counts = select_rows(calc.iter_building_rows(), rules)
     render(rows, counts, png, rules['reviewed_version'])
     return counts
 

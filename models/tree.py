@@ -44,7 +44,7 @@ class BuildingInfoTree:
         config = config or RunConfig.load()
         self.obj = GameObjectBuilder(GameFiles(config))
 
-        self.goods_info = self.__get_goods_info(config.prices)
+        self.goods_info = self.__get_goods_info(config.price_overrides())
         self.techs_info = self.__get_techs_info()
 
         self.bgs_info = self.__get_bgs_info()

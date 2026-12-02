@@ -1,6 +1,7 @@
 import sys
 
-from models.calculator import Calculator
+from models.result_cache import export_results
+from models.excel_output import ExcelOutput
 from utils.config import RunConfig
 
 
@@ -15,8 +16,9 @@ def main():
     if config.vanilla is None and config.mod is None:
         print("错误：找不到原版或 Mod 输入。请检查 config/config.json。")
         return 1
-    calculator = Calculator(config)
-    return 0 if calculator.output() else 1
+    with export_results(config) as results:
+        export = ExcelOutput(results.iter_building_rows(), results.goods_info, config.output)
+        return 0 if export.write() else 1
 
 
 if __name__ == '__main__':

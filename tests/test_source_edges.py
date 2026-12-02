@@ -19,6 +19,9 @@ class SourceEdges(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        cache_location = patch('models.result_cache.application_dir', return_value=self.root)
+        cache_location.start()
+        self.addCleanup(cache_location.stop)
         self.mod = self.root / 'mod'
         self.config = RunConfig(None, self.mod, self.root / 'out')
         self.fixture('building_groups', 'bg = { }')
@@ -453,13 +456,111 @@ class SourceEdges(unittest.TestCase):
         self.fixture('production_methods', """make = { building_modifiers = { workforce_scaled = {
             goods_output_profit_add = 4 building_employment_workers_add = 10 } } }""")
         target = self.root / 'chart.png'
-        with patch.object(overview.Calculator, 'building_output_info_list', new_callable=PropertyMock,
+        from models.calculator import Calculator
+        with patch.object(Calculator, 'building_output_info_list', new_callable=PropertyMock,
                           side_effect=AssertionError('legacy cache used')), patch.object(overview, 'render') as render:
             with redirect_stdout(StringIO()):
                 counts = overview.generate(self.mod, target)
         self.assertEqual(counts['main'], 1)
         self.assertEqual(render.call_args.args[0][0]['人均利润'], 12 / 10 * 52)
         self.assertFalse(list(self.root.rglob('*.xlsx')))
+
+    def test_chart_then_tables_share_unfiltered_results(self):
+        import overview
+        self.config.vanilla, self.config.mod = self.mod, self.root / 'empty_mod'
+        self.config.mod.mkdir()
+        self.config.prices = {'profit': 1.0}
+        self.fixture('buildings', """
+            regular = { building_group = bg production_method_groups = { profit } }
+            special = { building_group = bg production_method_groups = { profit } }
+        """)
+        self.fixture('pop_types', 'workers = { wage_weight = 1 }')
+        self.fixture('production_methods', """make = { building_modifiers = { workforce_scaled = {
+            goods_output_profit_add = 4 building_employment_workers_add = 10 } } }""")
+        rules = self.root / 'rules.json'
+        data = {'reviewed_version': 'test', 'buildings': {'special': ['special']}, 'production_methods': {}}
+        rules.write_text(json.dumps(data))
+        with patch.object(overview, 'RULES', rules), patch.object(overview, 'render'), redirect_stdout(StringIO()):
+            self.assertEqual(overview.generate(self.mod, self.root / 'a.png')['main'], 1)
+            with patch('models.result_cache.Calculator', side_effect=AssertionError('recalculated')):
+                status, log = self.export()
+                self.assertEqual(status, 0)
+                self.assertIn('已命中计算缓存', log)
+                self.assertEqual({r['建筑'] for r in self.table('00_*.xlsx')}, {'regular', 'special'})
+                data['buildings'] = {}
+                rules.write_text(json.dumps(data))
+                self.assertEqual(overview.generate(self.mod, self.root / 'other/b.png')['main'], 2)
+
+    def test_changed_inputs_and_mod_rules_invalidate_saved_results(self):
+        import os
+        from models.result_cache import fingerprint
+        self.config.vanilla, self.config.mod = self.mod, self.root / 'overlay'
+        self.config.mod.mkdir()
+        def signature():
+            return fingerprint(self.config)[1]
+        first = signature()
+        price_path = self.mod / 'common/goods/mod.txt'
+        before = price_path.stat()
+        self.fixture('goods', 'profit = { cost = 5 }')
+        os.utime(price_path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertNotEqual(signature(), first)
+        self.assertEqual(self.export()[0], 0)
+        self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 20)
+        baseline = signature()
+        for key, value in [('prices', {'profit': 0.5}), ('language', 'english'),
+                           ('max_combinations_per_building', 2)]:
+            with patch.object(self.config, key, value):
+                self.assertNotEqual(signature(), baseline)
+        self.fixture('goods', 'profit = { cost = 3 }')
+        overlay = self.config.mod / 'common/goods'
+        overlay.mkdir(parents=True)
+        override = overlay / 'mod.txt'
+        override.write_text('profit = { cost = 1 }')
+        self.assertNotEqual(signature(), first)
+        self.assertEqual(self.export()[0], 0)
+        self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 4)
+        override.unlink()
+        self.assertEqual(signature(), first)
+        metadata = self.config.mod / '.metadata/metadata.json'
+        metadata.parent.mkdir()
+        metadata.write_text(json.dumps({'game_custom_data': {'replace_paths': ['common/goods']}}))
+        self.assertNotEqual(signature(), first)
+        loc = self.mod / 'localization/test_l_simp_chinese.yml'
+        loc.parent.mkdir()
+        previous = signature()
+        loc.write_text('l_simp_chinese:\n b1: "Building"')
+        self.assertNotEqual(signature(), previous)
+
+    def test_corrupt_cache_and_unavailable_directory_preserve_export(self):
+        self.assertEqual(self.export()[0], 0)
+        cache = self.root / '_output/cache'
+        entry, = cache.iterdir()
+        entry.write_bytes(b'incomplete archive')
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('缓存损坏', log)
+        with patch('models.result_cache.Calculator', side_effect=AssertionError('recalculated')):
+            self.assertEqual(self.export()[0], 0)
+        entry.unlink()
+        cache.rmdir()
+        cache.write_text('not a directory')
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('直接计算', log)
+        self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 12)
+
+    def test_interrupted_rebuild_preserves_last_complete_cache(self):
+        self.assertEqual(self.export()[0], 0)
+        entry, = (self.root / '_output/cache').iterdir()
+        original = entry.read_bytes()
+        self.fixture('goods', 'profit = { cost = 5 }')
+        with patch('models.result_cache.save_results', side_effect=OSError('disk full')):
+            status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('直接计算', log)
+        self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 20)
+        self.assertEqual(entry.read_bytes(), original)
+        self.assertEqual(list(entry.parent.iterdir()), [entry])
 
     def test_streamed_metrics_distinguish_zero_undefined_and_unknown_size(self):
         from models.calculator import Calculator

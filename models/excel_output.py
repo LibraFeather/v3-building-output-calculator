@@ -178,7 +178,12 @@ class ExcelOutput:
                     name = building.loc_value
                     if counts[name] > 1:
                         name = f"{name}_{building.loc_key}"
-                    self._write_building(building, rows, name, summary)
+                    try:
+                        self._write_building(building, rows, name, summary)
+                    finally:
+                        # A failed spool write can leave a streamed cache member open.
+                        if hasattr(rows, 'close'):
+                            rows.close()
                 if not summary.count:
                     error.can_not_output(filename)
                     return False
