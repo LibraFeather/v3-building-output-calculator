@@ -1,0 +1,101 @@
+{
+  "reviewed_version": "1.15.2",
+  "buildings": {
+    "纪念建筑、历史地标及其阶段或遗址": [
+      "building_eiffel_tower",
+      "building_angkor_wat",
+      "building_big_ben",
+      "building_forbidden_city",
+      "building_hagia_sophia",
+      "building_mosque_of_djenne",
+      "building_saint_basils_cathedral",
+      "building_statue_of_liberty",
+      "building_taj_mahal",
+      "building_vatican_city",
+      "building_white_house",
+      "building_machu_picchu",
+      "building_argebam",
+      "building_chichen_itza",
+      "building_easter_island_heads",
+      "building_eye_of_sahara",
+      "building_giza_necropolis",
+      "building_khaju_bridge",
+      "building_petra",
+      "building_capitol_hill",
+      "building_central_park",
+      "building_martandsuntemple",
+      "building_observatorygreenwich",
+      "building_temple_of_poseidon",
+      "building_wat_arun",
+      "building_cristo_redentor",
+      "building_power_bloc_statue",
+      "building_halloween_castledracula",
+      "building_victoria_terminus",
+      "building_kaiserforum_1",
+      "building_kaiserforum_2",
+      "building_kaiserforum_3",
+      "building_kaiserforum_4",
+      "building_sagrada_familia_cathedral_1",
+      "building_sagrada_familia_cathedral_2",
+      "building_sagrada_familia_cathedral_3",
+      "building_pena_convent",
+      "building_pena_palace",
+      "building_gran_teatro_de_la_habana",
+      "building_estacion_de_madrid_atocha",
+      "building_manila_cathedral_original",
+      "building_manila_cathedral_monument",
+      "building_manila_cathedral_ruins",
+      "building_winter_palace",
+      "building_saint_isaacs_cathedral",
+      "building_grand_kremlin_palace",
+      "building_cathedral_of_christ_the_savior",
+      "building_kizhi_pogost"
+    ],
+    "只在指定地区建设的历史运河": [
+      "building_suez_canal",
+      "building_panama_canal",
+      "building_kiel_canal"
+    ],
+    "需要摩天大楼选址修正的专案建筑": [
+      "building_skyscraper"
+    ],
+    "限定哥萨克及东斯拉夫文化特质的特殊建筑": [
+      "building_cossack_host"
+    ]
+  },
+  "production_methods": {
+    "日本地区限定的鲱鱼肥料方式": [
+      "pm_herring_meal_farming",
+      "pm_herring_meal_farming_building_rice_farm"
+    ],
+    "限于潮湿咖啡带的手工湿法加工": [
+      "coffee_plantation_wet_process_manual"
+    ],
+    "武士阶层法律限定日本主流文化": [
+      "pm_samurai_training"
+    ],
+    "庄园制度限定特定国家、附属关系或文化": [
+      "pm_corvee_labor"
+    ],
+    "仅旧世界首都等条件允许的农民土地制度": [
+      "pm_peasant_proprietorship_building_subsistence"
+    ],
+    "仅新世界首都或殖民地、公司国家等条件允许的宅地制度": [
+      "pm_homesteading_building_subsistence"
+    ],
+    "必须属于指定类别的公司总部生产方式": [
+      "pm_company_headquarter_privately_owned",
+      "pm_company_headquarter_privately_owned_aristocrats",
+      "pm_company_headquarter_privately_owned_aristocrats_commercial_agriculture",
+      "pm_company_headquarter_privately_owned_shopkeepers",
+      "pm_company_headquarter_privately_owned_bureaucrats",
+      "pm_company_headquarter_privately_owned_academics",
+      "pm_company_headquarter_principle_divine_economics_2",
+      "pm_company_headquarter_principle_divine_economics_2_aristocrats",
+      "pm_company_headquarter_principle_divine_economics_2_aristocrats_commercial_agriculture",
+      "pm_company_headquarter_principle_divine_economics_2_shopkeepers",
+      "pm_company_headquarter_principle_divine_economics_2_bureaucrats",
+      "pm_company_headquarter_principle_divine_economics_2_academics"
+    ]
+  }
+}
