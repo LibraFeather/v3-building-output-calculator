@@ -6,7 +6,7 @@ from overview import generate
 from utils.config import RunConfig
 
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 
 
 def main():
