@@ -19,6 +19,7 @@ class RunConfig:
     prices: dict = field(default_factory=dict)
     warnings: dict = field(default_factory=dict)
     max_combinations_per_building: int = DEFAULT_MAX_COMBINATIONS
+    output_mode: str = 'tables'
 
     def price_overrides(self):
         return {key: value for key, value in self.prices.items() if value != 1}
@@ -30,12 +31,20 @@ class RunConfig:
         data = read_object(directory / 'config.json')
         warnings = read_object(directory / 'warning_settings.json')
 
+        mode = data.get('OUTPUT_MODE', 'tables')
+        if mode not in ('tables', 'overview', 'both'):
+            raise ValueError('OUTPUT_MODE 应为 tables、overview 或 both。')
+
         def directory_for(key, default):
             raw = data.get(key) or default
             if isinstance(raw, str) and raw:
                 path = base / raw
-                if path.is_dir():
-                    return path
+                try:
+                    if path.is_dir():
+                        return path
+                except OSError as exc:
+                    print(f"提醒：无法访问 {key}，{exc}")
+                    return None
             print(f"提醒：找不到输入目录 {key}，{raw}")
             return None
 
@@ -55,9 +64,10 @@ class RunConfig:
         if type(limit) is not int or limit < 1:
             print(f"提醒：MAX_COMBINATIONS_PER_BUILDING 应为正整数，使用 {DEFAULT_MAX_COMBINATIONS}")
             limit = DEFAULT_MAX_COMBINATIONS
-        return cls(directory_for('VANILLA_PATH', ''), directory_for('MOD_PATH', '_input'),
+        mod = None if mode == 'overview' else directory_for('MOD_PATH', '_input')
+        return cls(directory_for('VANILLA_PATH', ''), mod,
                    base / OUTPUT_PATH / 'buildings', language,
-                   prices, warnings, max_combinations_per_building=limit)
+                   prices, warnings, max_combinations_per_building=limit, output_mode=mode)
 
     def warning_enabled(self, name, default):
         return str(self.warnings.get(name, default)).lower() == 'true'

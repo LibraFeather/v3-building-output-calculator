@@ -4,7 +4,7 @@ Calista C.Manstainne，Recognized User L，02/12/2024
 
 本工具可实现如下功能：
 
-- 通过读取游戏文件，自动计算建筑的产出信息，结果以excel文件形式输出，以方便使用者在excel中处理数据。
+- 读取游戏文件计算建筑产出，可从同一入口导出 Excel 总表与分表、原版建筑排行 PNG，或同时导出两者。
 
 v0.9.0 已用 Victoria 3 1.15.2 的原版数据和小型 Mod 样例验证。计算口径见下文。
 
@@ -18,13 +18,15 @@ v0.9.0 已用 Victoria 3 1.15.2 的原版数据和小型 Mod 样例验证。计�
 
 本工具基于[Python 3.12](https://www.python.org/)开发，因此需要安装Python解释器来运作。
 
-### 安装 Excel 写入依赖
+### 安装输出依赖
 
-在源码目录打开命令提示符，运行以下命令安装 openpyxl。
+在源码目录打开命令提示符。只生成表格时，运行以下命令安装 openpyxl。
 
 ```cmd
 python -m pip install -r requirements.txt
 ```
+
+生成总图时运行 `python -m pip install -r requirements-overview.txt`，它会安装 openpyxl 和 Pillow。
 
 ## 使用方法
 
@@ -35,8 +37,15 @@ python -m pip install -r requirements.txt
       "VANILLA_PATH": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Victoria 3\\game"
    }
    ```
-2. **运行程序**：运行`main.py`(py版)或`main.exe`(exe版)。
-3. **查看结果**：结果会被输出至`_output\buildings`文件夹。
+2. 在同一配置文件中设置 `OUTPUT_MODE`，然后运行 `python main.py` 或双击 `main.exe`。
+
+   | 配置值 | 生成内容 | 输出位置 |
+   |---|---|---|
+   | `tables` | Excel 总表与建筑分表 | `_output/buildings/` |
+   | `overview` | 原版建筑排行图 | `_output/building-overview.png` |
+   | `both` | 表格和排行图 | 上述两个位置 |
+
+   默认值为 `tables`，旧配置可以直接使用。表格读取原版和 Mod 的有效建筑文件，使用配置的价格倍率。总图始终使用 `VANILLA_PATH` 的原版数据、简体中文和基础价。 `main` 的两种输出都遵循配置的枚举上限。选择 `both` 时，各自报告成功或失败；只有 Mod 且表格可生成时会保留表格、提示总图缺少原版目录，并返回非零退出码。
 
 ## 配置文件说明
 
@@ -87,11 +96,11 @@ python -m pip install -r requirements.txt
 
 ### 如何阅读生产方式组合
 
-原版建筑排行图有独立入口。在源码目录运行 `python -m pip install -r requirements-overview.txt`，然后运行 `python overview.py "D:\SteamLibrary\steamapps\common\Victoria 3\game" building-overview.png`。请将第一个参数指向原版游戏数据目录。总图按基础价计算，从原版直接读取，单独生成 PNG。
+已有脚本仍可指定原版目录和 PNG 路径，运行 `python overview.py "D:\SteamLibrary\steamapps\common\Victoria 3\game" building-overview.png`。请将第一个参数指向原版游戏数据目录。总图按基础价计算，从原版直接读取，单独生成 PNG。
 
-两个入口会先检查计算器目录下的 `_output/cache`。先生成表格或先生成图片均可，第二次运行在计算设置一致时会显示“已命中计算缓存”，跳过解析和组合枚举。缓存按实际使用的游戏和 Mod 文件内容、语言、价格倍率、枚举上限及诊断设置核对。默认价格倍率 1 与原版基础价相同。图只读取原版基础价结果；修改黑名单或输出位置后可以直接重新出图。删除缓存目录即可强制下次重新计算。缓存不可写时仍可正常导出。
+表格和总图会先检查计算器目录下的 `_output/cache`。先生成表格或先生成图片均可，第二次运行在计算设置一致时会显示“已命中计算缓存”，跳过解析和组合枚举。缓存按实际使用的游戏和 Mod 文件内容、语言、价格倍率、枚举上限及诊断设置核对。默认价格倍率 1 与原版基础价相同。图只读取原版基础价结果；修改黑名单或输出位置后可以直接重新出图。删除缓存目录即可强制下次重新计算。缓存不可写时仍可正常导出。
 
-总图黑名单在 `config/overview_blacklist.json`，按理由分组列出建筑和生产方式内部键。先过滤特殊内容，再按每栋建筑无原则时最高的正人均利润排名。原则带来提升时紧跟主行，只靠原则才盈利的建筑列在末尾。原版 1.15.2 是本次清单的核对基线。更新游戏后，可按新增建筑、方式及其地区和法律条件复核条目。Excel 总表和建筑分表始终使用计算器自身的完整数据。
+总图黑名单在源码入口或 EXE 旁的 `config/overview_blacklist.json`，支持带或不带 BOM 的 UTF-8 编码，按理由分组列出建筑和生产方式内部键。先过滤特殊内容，再按每栋建筑无原则时最高的正人均利润排名。原则带来提升时紧跟主行，只靠原则才盈利的建筑列在末尾。原版 1.15.2 是本次清单的核对基线。更新游戏后，可按新增建筑、方式及其地区和法律条件复核条目。Excel 总表和建筑分表始终使用计算器自身的完整数据。
 
 - 同一生产方式的可选法律以“或”连接，不同方式的要求以“且”连接。只有某个方式的全部可选法律都被本组合明令禁止时，计算器才据此删行。Mod 缺失法律定义或含无法解析的备选项时，表内标注原因并保留可能成立的组合。
 - 所需可用商品、地理区域、公司类别等条件列标出来源方式。普通配方与条件替代配方各占一行，“有效时替换为”和“可替代的方式”可双向查找。两行代表两种选择，具体存档中能启用哪种，取决于当时的条件。
@@ -116,7 +125,7 @@ python -m pip install -r requirements.txt
 
 每张工作簿单独保存。若 Excel 占用了文件或磁盘写入失败，程序会报告失败路径并返回非零退出码。已成功导出的表格可查看，写入失败的目标保留上一次的文件内容。
 
-源码可运行 `python main.py --version` 查看版本，运行 `python -m unittest discover -s tests -v` 执行回归测试。Windows 打包使用 PyInstaller 6.14.2，安装后在 PowerShell 运行 `.\build.ps1`。打包后的 `dist` 包含 EXE 和配套配置。
+源码可运行 `python main.py --version` 查看版本，运行 `python -m unittest discover -s tests -v` 执行回归测试。Windows 打包使用 PyInstaller 6.14.2 和 `requirements-overview.txt` 中的依赖，安装后在 PowerShell 运行 `.\build.ps1`。打包后的 `dist` 包含 EXE 和配套配置。
 
 ## 许可证
 本项目采用 [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.en.html#license-text) 许可证。

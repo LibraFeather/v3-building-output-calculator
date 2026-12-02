@@ -449,6 +449,63 @@ class SourceEdges(unittest.TestCase):
             self.assertEqual([row[k] for k in ('profit_profit', '训练率加成（随就业）', '劳动力总人数', '建造力')],
                              [7, 7, 12, 3])
 
+    def test_both_uses_mod_prices_for_tables_and_vanilla_base_prices_for_chart(self):
+        import overview
+        self.fixture('pop_types', 'workers = { wage_weight = 1 }')
+        self.fixture('production_methods', """make = { building_modifiers = { workforce_scaled = {
+            goods_output_profit_add = 4 building_employment_workers_add = 10 } } }""")
+        self.config.vanilla = self.mod
+        self.mod = self.root / 'overlay'
+        self.config.mod = self.mod
+        self.fixture('goods', 'profit = { cost = 7 }')
+        self.config.prices = {'profit': 2}
+        self.config.output_mode = 'both'
+        rules = self.root / 'rules.json'
+        rules.write_text(json.dumps({'reviewed_version': 'test', 'buildings': {}, 'production_methods': {}}),
+                         encoding='utf-8-sig')
+        with patch.object(overview, 'RULES', rules), patch.object(overview, 'render') as render:
+            status, log = self.export()
+        self.assertEqual(status, 0, log)
+        self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 56)
+        rows, _, target, _ = render.call_args.args
+        self.assertEqual(rows[0]['利润'], 12)
+        self.assertEqual(target, self.config.output.parent / 'building-overview.png')
+
+    def test_only_mod_in_both_mode_keeps_tables_and_reports_missing_vanilla(self):
+        self.config.output_mode = 'both'
+        status, log = self.export()
+        self.assertEqual(status, 1)
+        self.assertEqual(self.table('00_*.xlsx')[0]['利润'], 12)
+        self.assertIn('表格已生成', log)
+        self.assertIn('总图缺少有效的原版目录', log)
+        self.assertFalse(list(self.root.rglob('*.png')))
+
+    def test_empty_input_stops_before_creating_cache_or_workbooks(self):
+        self.config.mod = self.root / '_input'
+        self.config.mod.mkdir()
+        status, log = self.export()
+        self.assertEqual(status, 1)
+        self.assertIn('没有可计算的建筑输入', log)
+        self.assertFalse((self.root / '_output').exists())
+        self.assertFalse(self.config.output.exists())
+
+    def test_output_mode_defaults_and_invalid_value(self):
+        directory = self.root / 'config'
+        directory.mkdir()
+        (directory / 'warning_settings.json').write_text('{}')
+        config = directory / 'config.json'
+        for mode in (None, 'tables', 'both', 'overview'):
+            settings = {'VANILLA_PATH': str(self.mod), 'MOD_PATH': str(self.mod)}
+            if mode:
+                settings['OUTPUT_MODE'] = mode
+            config.write_text(json.dumps(settings))
+            loaded = RunConfig.load(self.root, self.root)
+            self.assertEqual(loaded.output_mode, mode or 'tables')
+            self.assertEqual(loaded.mod, None if mode == 'overview' else self.mod)
+        config.write_text('{"OUTPUT_MODE": "invalid"}')
+        with self.assertRaisesRegex(ValueError, 'OUTPUT_MODE'):
+            RunConfig.load(self.root, self.root)
+
     def test_overview_entry_streams_without_materializing_or_writing_excel(self):
         from unittest.mock import PropertyMock
         import overview

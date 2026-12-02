@@ -34,7 +34,12 @@ def fingerprint(config):
     for folder in [*folders, Path('localization')]:
         if folder in files.replaced and (config.mod / folder).is_dir():
             uses_mod = True
-        for path in files.paths(folder):
+        paths = files.paths(folder)
+        if folder == Path('common/buildings') and not any(
+            not p.name.endswith('.md') and p.stat().st_size for p in paths
+        ):
+            raise ValueError('没有可计算的建筑输入。请检查原版或 Mod 目录的 common/buildings 是否含建筑定义文件。')
+        for path in paths:
             if folder != Path('localization') and path.name.endswith('.md'):
                 continue
             if config.mod and path.is_relative_to(config.mod):

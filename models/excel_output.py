@@ -185,7 +185,7 @@ class ExcelOutput:
                         if hasattr(rows, 'close'):
                             rows.close()
                 if not summary.count:
-                    error.can_not_output(filename)
+                    print("没有可导出的生产方式组合，请检查建筑定义、前置条件和枚举上限。")
                     return False
                 self._write(filename, summary.save)
         except OSError as exc:

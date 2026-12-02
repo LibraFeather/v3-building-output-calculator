@@ -2,11 +2,12 @@ param([string]$DistPath = "$PSScriptRoot/dist", [string]$WorkPath = "$PSScriptRo
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    # Optional packages found on a developer machine are unnecessary for .xlsx export.
+    python -c "from PIL import ImageDraw, ImageFont, PngImagePlugin"
+    if ($LASTEXITCODE -ne 0) { throw "Install requirements-overview.txt before building." }
     $optional = 'matplotlib', 'scipy', 'IPython', 'pytest', 'sqlalchemy', 'pyarrow', 'PyQt5',
                 'PySide6', 'tkinter', 'torch', 'numba', 'jax', 'xarray', 'sympy', 'notebook', 'lxml'
     $excludes = foreach ($module in $optional) { '--exclude-module'; $module }
-    python -m PyInstaller --onefile --name main --hidden-import openpyxl @excludes --distpath $DistPath --workpath $WorkPath --specpath $WorkPath "$PSScriptRoot/main.py"
+    python -m PyInstaller --onefile --name main --hidden-import openpyxl --hidden-import PIL.PngImagePlugin @excludes --distpath $DistPath --workpath $WorkPath --specpath $WorkPath "$PSScriptRoot/main.py"
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
     foreach ($part in 'config', 'README.md', 'VersionHistory.md', 'LICENSE') {
         Copy-Item -LiteralPath $part -Destination $DistPath -Recurse -Force

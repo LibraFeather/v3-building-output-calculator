@@ -7,10 +7,11 @@ import json
 
 from models.result_cache import export_results
 from models.excel_output import COLUMN_HEADERS, summary_methods
-from utils.config import RunConfig
+from utils.config import DEFAULT_MAX_COMBINATIONS, RunConfig
+from utils.config_loader import application_dir
 
 
-RULES = Path(__file__).resolve().parent / 'config' / 'overview_blacklist.json'
+RULES = application_dir() / 'config' / 'overview_blacklist.json'
 SCORE = '人均利润'
 COLOR_SCALES = {
     SCORE: ((244, 142, 130), (255, 232, 156), (107, 193, 135)),
@@ -107,14 +108,28 @@ def select_rows(buildings, rules):
     return ordered, counts
 
 
-def generate(game, png):
+def generate(game, png, *, limit=DEFAULT_MAX_COMBINATIONS, warnings=None):
     if png.suffix.lower() != '.png':
         raise ValueError('输出路径须为 PNG 文件。')
-    if not (game / 'common' / 'production_methods').is_dir():
-        raise ValueError('请输入原版安装目录内含 common 和 localization 的 game 文件夹。')
-    rules = json.loads(RULES.read_text(encoding='utf-8'))
+    if game is None or not (game / 'common' / 'production_methods').is_dir():
+        raise ValueError('总图缺少有效的原版目录，请选取原版安装目录中的 game 文件夹（VANILLA_PATH）。')
+    try:
+        rules = json.loads(RULES.read_text(encoding='utf-8-sig'))
+    except ValueError as exc:
+        raise ValueError(f'无法读取总图黑名单 {RULES}，{exc}') from exc
+    if not isinstance(rules, dict) or not isinstance(rules.get('reviewed_version'), str):
+        raise ValueError(f'总图黑名单 {RULES} 缺少有效的 reviewed_version。')
+    for field in ('buildings', 'production_methods'):
+        groups = rules.get(field)
+        if not isinstance(groups, dict) or not all(
+            isinstance(keys, list) and all(isinstance(key, str) for key in keys)
+            for keys in groups.values()
+        ):
+            raise ValueError(f'总图黑名单 {RULES} 的 {field} 应按原因分组列出键名。')
     # Read vanilla at base prices. No Mod folder, Excel input or export calls.
-    with export_results(RunConfig(vanilla=game, mod=None, output=png.parent)) as calc:
+    config = RunConfig(vanilla=game, mod=None, output=png.parent, max_combinations_per_building=limit,
+                       warnings=warnings or {})
+    with export_results(config) as calc:
         known_buildings = set(calc.building_info_tree)
         known_methods = {pm.loc_key for b in calc.building_info_tree.values() for group in b.pmgs for pm in group.pms}
         for kind, known in [('buildings', known_buildings), ('production_methods', known_methods)]:
@@ -127,7 +142,12 @@ def generate(game, png):
 
 
 def render(rows, counts, target, version):
-    from PIL import Image, ImageDraw, ImageFont
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ModuleNotFoundError as exc:
+        if exc.name != 'PIL':
+            raise
+        raise ValueError('生成总图需要 Pillow，请运行 python -m pip install -r requirements-overview.txt。') from exc
 
     if not rows:
         raise ValueError('筛选后没有人均利润为正的组合。')
