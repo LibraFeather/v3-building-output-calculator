@@ -5,6 +5,7 @@ from tempfile import NamedTemporaryFile
 
 import pandas as pd
 
+from models.method_details import EXTRA_HEADERS
 from utils import error
 
 
@@ -23,7 +24,8 @@ COLUMN_HEADERS = {
     'unlocking_laws': '法律要求',
     'disallowing_laws': '法律限制',
     'unlocking_identity': '核心理念支柱要求',
-    'unlocking_principles': '原则要求'
+    'unlocking_principles': '原则要求',
+    **EXTRA_HEADERS
 }
 
 
@@ -91,7 +93,7 @@ class ExcelOutput:
             else:
                 method_columns = [key for key in ('基础', '次要', '自动化', '其他', '其他2') if key in frame]
             first = ['建筑组', '建筑', *method_columns]
-            self._write(frame[first + [c for c in frame if c not in first]], '00_总表.xlsx')
+            self._write(self._ordered(frame, first), '00_总表.xlsx')
         else:
             error.can_not_output('00_总表.xlsx')
         return bool(summary) and not self.failed
@@ -116,12 +118,16 @@ class ExcelOutput:
         if detail:
             frame = pd.DataFrame(detail)
             empty = [title for title in self.goods.values() if (frame[title] == 0).all()]
-            other_titles = (COLUMN_HEADERS[key] for key in rows[0]['other_data'])
-            empty += [title for title in other_titles if (frame[title] == '').all()]
-            self._write(frame.drop(columns=empty), filename)
+            other_titles = {COLUMN_HEADERS[key] for row in rows for key in row['other_data']}
+            empty += [title for title in other_titles if (frame[title].isna() | frame[title].eq('')).all()]
+            self._write(self._ordered(frame.drop(columns=empty), group_titles.values()), filename)
         else:
             error.can_not_output(filename)
         return summary
+
+    def _ordered(self, frame, methods):
+        columns = [*methods, *COLUMN_HEADERS.values(), *self.goods.values()]
+        return frame[[column for column in columns if column in frame]]
 
     def _write(self, frame, filename):
         target = self.directory / filename

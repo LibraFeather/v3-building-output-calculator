@@ -151,6 +151,181 @@ class SourceEdges(unittest.TestCase):
                 self.assertEqual(config.max_combinations_per_building, 10_000)
                 self.assertEqual('MAX_COMBINATIONS_PER_BUILDING' in log.getvalue(), bool(item))
 
+    def test_laws_filter_only_proven_conflicts_across_selected_methods(self):
+        self.fixture('laws', 'law_a = { } law_b = { }')
+        translation = self.mod / 'localization' / 'simp_chinese' / 'laws_l_simp_chinese.yml'
+        translation.parent.mkdir(parents=True)
+        translation.write_text('l_simp_chinese:\n law_a: "同名"\n law_b: "同名"\n', encoding='utf-8-sig')
+        self.fixture('buildings', 'b1 = { building_group = bg production_method_groups = { g1 g2 g3 } }')
+        self.fixture('production_method_groups', """
+            g1 = { production_methods = { unrestricted one either missing broken } }
+            g2 = { production_methods = { ban_a } }
+            g3 = { production_methods = { unrestricted ban_b } }
+        """)
+        self.fixture('production_methods', """
+            unrestricted = { }
+            one = { unlocking_laws = law_a }
+            either = { unlocking_laws = { law_a } unlocking_laws = law_b }
+            missing = { unlocking_laws = { law_a missing_law } }
+            broken = { unlocking_laws = law_a unlocking_laws = { OR = law_b } }
+            ban_a = { disallowing_laws = { law_a } }
+            ban_b = { disallowing_laws = law_b }
+        """)
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('missing_law', log)
+        rows = self.table('*_b1.xlsx')
+        self.assertEqual([(r['g1_g1'], r['g3_g3']) for r in rows], [
+            ('unrestricted', 'unrestricted'), ('unrestricted', 'ban_b'),
+            ('either', 'unrestricted'), ('missing', 'unrestricted'), ('missing', 'ban_b'),
+            ('broken', 'unrestricted'), ('broken', 'ban_b')])
+        self.assertEqual(rows[2]['法律要求'], '同名 [law_a] 或 同名 [law_b]')
+        self.assertIn('缺少定义', rows[3]['法律要求'])
+        self.assertIn('未解析', rows[-1]['法律要求'])
+        self.assertEqual(len(self.table('00_*.xlsx')), len(rows))
+
+    def test_conditions_and_cyclic_or_missing_replacement_targets(self):
+        self.fixture('production_method_groups', 'profit = { production_methods = { empty make alt } }')
+        self.fixture('production_methods', """
+            empty = { }
+            make = {
+                required_input_goods = { steam electricity } required_input_goods = steam
+                unlocking_geographic_regions = north unlocking_company_categories = { guild }
+                replacement_if_valid = alt
+            }
+            alt = {
+                replacement_if_valid = { make vanished } is_hidden_when_unavailable = yes
+                unlocking_global_technologies = tech unlocking_religions = a disallowing_religions = b
+            }
+        """)
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('vanished', log)
+        for pattern in ('00_*.xlsx', '*_b1.xlsx'):
+            empty, make, alt = self.table(pattern)
+            self.assertIsNone(empty['有效时替换为'])
+            self.assertEqual(make['所需可用商品'], 'make → steam、electricity')
+            self.assertEqual(make['适用地理区域'], 'make → north')
+            self.assertEqual(make['适用公司类别'], 'make → guild')
+            self.assertEqual(make['可替代的方式'], 'make → alt')
+            self.assertEqual(alt['可替代的方式'], 'alt → make')
+            self.assertEqual(alt['有效时替换为'], 'alt → make、vanished（缺少目标定义）')
+            self.assertEqual(alt['不可用时隐藏的方式'], 'alt')
+            self.assertEqual(alt['所需全球科技'], 'alt → tech')
+            self.assertEqual(alt['所需宗教'], 'alt → a')
+            self.assertEqual(alt['排除宗教'], 'alt → b')
+
+    def test_non_goods_effects_preserve_units_scopes_siblings_and_profit(self):
+        self.fixture('buildings', 'b1 = { building_group = bg production_method_groups = { profit second } }')
+        self.fixture('production_method_groups', """
+            profit = { production_methods = { make } } second = { production_methods = { extra } }
+        """)
+        self.fixture('production_methods', """
+            make = {
+                building_modifiers = { workforce_scaled = { goods_output_profit_add = 4 country_minting_add = 100 } }
+                country_modifiers = {
+                    workforce_scaled = { country_ship_construction_add = 5 country_construction_add = 2 }
+                    level_scaled = { country_bureaucracy_add = 4 country_minting_add = bad country_minting_add = 50 }
+                    unscaled = { country_ship_construction_add = -2 building_training_rate_add = 99 }
+                }
+                state_modifiers = { unscaled = { country_ship_construction_add = 400 } }
+            }
+            extra = { country_modifiers = { unscaled = { country_ship_construction_add = 3 country_construction_add = -2 } } }
+        """)
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('bad', log)
+        for pattern in ('00_*.xlsx', '*_b1.xlsx'):
+            row, = self.table(pattern)
+            for col, amount in {'舰船建造力': 6, '建造力': 0, '行政力': 4, '铸币收入': 50,
+                                '商品产出总价值': 12, '商品投入总价值': 0, '利润': 12}.items():
+                self.assertEqual(row[col], amount)
+            self.assertNotIn('训练率加成（固定）', row)
+
+    def test_military_ratios_and_training_are_independent_of_unit_size(self):
+        self.fixture('buildings', """
+            b1 = { building_group = bg production_method_groups = { g1 g2 } }
+            recruit = { building_group = bg recruits_combat_units = yes production_method_groups = { plain } }
+        """)
+        self.fixture('production_method_groups', """
+            g1 = { production_methods = { fixed ratio } }
+            g2 = { production_methods = { fixed other } }
+            plain = { production_methods = { fixed } }
+        """)
+        self.fixture('pop_types', 'workers = { wage_weight = 2 }')
+        self.fixture('production_methods', """
+            fixed = { building_modifiers = { level_scaled = { building_employment_workers_add = 10 } } }
+            ratio = {
+                profession_ratio = { custom = 1.5 officers = 2 invalid = -1 }
+                building_modifiers = {
+                    unscaled = { building_training_rate_add = 50 }
+                    level_scaled = { building_training_rate_add = 8 }
+                }
+            }
+            other = { profession_ratio = { unfamiliar = 2 }
+                building_modifiers = { workforce_scaled = { building_training_rate_add = -3 } } }
+        """)
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('invalid', log)
+        fixed, mixed, _, both, recruit = self.table('00_*.xlsx')
+        self.assertEqual((fixed['劳动力总人数'], fixed['工资倍率']), (20, 2))
+        for row in (mixed, both, recruit):
+            for col in ('劳动力总人数', '工资倍率', '人均利润'):
+                self.assertEqual(row[col], '需单位规模数据')
+            self.assertEqual(row['利润'], 0)
+        self.assertIsNone(recruit['职业配比（权重）'])
+        ratio = both['职业配比（权重）']
+        self.assertIn('ratio → custom 1.5 / officers 2', ratio)
+        self.assertIn('other → unfamiliar 2', ratio)
+        self.assertNotIn('invalid -1', ratio)
+        self.assertEqual([both[c] for c in ('训练率加成（固定）', '训练率加成（每级）', '训练率加成（随就业）')],
+                         [50, 8, -3])
+        self.assertEqual(self.table('*_b1.xlsx')[-1]['职业配比（权重）'], ratio)
+
+    def test_replaced_mod_laws_use_the_effective_definitions(self):
+        self.fixture('laws', 'law_a = { } law_b = { }')
+        self.fixture('production_methods', """
+            make = { unlocking_laws = { law_a law_b } disallowing_laws = { law_a law_b } }
+            alt = { }
+        """)
+        self.fixture('production_method_groups', 'profit = { production_methods = { make alt } }')
+        vanilla = self.mod
+        self.mod = self.root / 'overlay'
+        self.config = RunConfig(vanilla, self.mod, self.root / 'with-overlay')
+        self.fixture('laws', 'law_a = { }')
+        metadata = self.mod / '.metadata' / 'metadata.json'
+        metadata.parent.mkdir()
+        metadata.write_text(json.dumps({'game_custom_data': {'replace_paths': ['common/laws']}}))
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('law_b', log)
+        self.assertEqual([r['基础'] for r in self.table('00_*.xlsx')], ['make', 'alt'])
+        self.config = RunConfig(vanilla, None, self.root / 'without-overlay')
+        self.assertEqual(self.export()[0], 0)
+        self.assertEqual([r['基础'] for r in self.table('00_*.xlsx')], ['alt'])
+
+    def test_unresolved_military_subsistence_and_empty_optional_blocks(self):
+        self.fixture('production_method_groups', 'profit = { production_methods = { empty bad } }')
+        self.fixture('production_methods', """
+            empty = { profession_ratio = { } }
+            bad = { profession_ratio = scripted_weight
+                country_modifiers = broken
+                building_modifiers = { unscaled = { building_subsistence_output_add = 2 building_training_rate_add = 5 } }
+            }
+        """)
+        status, log = self.export()
+        self.assertEqual(status, 0)
+        self.assertIn('scripted_weight', log)
+        self.assertIn('country_modifiers', log)
+        plain, unknown = self.table('*_b1.xlsx')
+        self.assertEqual(plain['劳动力总人数'], 0)
+        self.assertIsNone(plain['职业配比（权重）'])
+        self.assertIn('未解析', unknown['职业配比（权重）'])
+        self.assertEqual(unknown['训练率加成（固定）'], 5)
+        for col in ('劳动力总人数', '工资倍率', '人均利润', '利润', '利润/建造力'):
+            self.assertEqual(unknown[col], '需单位规模数据')
+
     def test_output_directory_conflict_has_nonzero_status(self):
         self.config.output.write_text('existing file')
         status, log = self.export()

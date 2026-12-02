@@ -118,6 +118,7 @@ def get_buildings(building_blocks_dict: dict, loc_dict: dict) -> dict:
             obj_type=building_blocks_dict[building].obj_type,
             required_construction=error.get_attribute(building_blocks_dict[building], s.REQUIRED_CONSTRUCTION, 0,
                                                       (int, float, str), False),
+            recruits_units=building_blocks_dict[building].block.get("recruits_combat_units") == "yes",
             pmgs=declared_references(building_blocks_dict[building], s.PRODUCTION_METHOD_GROUPS),
             bg=error.get_attribute(building_blocks_dict[building], s.BUILDING_GROUP, '', str),
             unlocking_techs=error.get_attribute(building_blocks_dict[building], s.UNLOCKING_TECHNOLOGIES, [],
@@ -150,8 +151,6 @@ def get_pms(pm_blocks_dict: dict, loc_dict: dict) -> dict:
             unlocking_technologies=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_TECHNOLOGIES, [], list, False),
             unlocking_production_methods=declared_references(pm_blocks_dict[pm], s.UNLOCKING_PRODUCTION_METHODS),
             unlocking_principles=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_PRINCIPLES, [], list, False),
-            unlocking_laws=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_LAWS, [], list, False),
-            disallowing_laws=error.get_attribute(pm_blocks_dict[pm], s.DISALLOWING_LAWS, [], list, False),
             unlocking_identity=error.get_attribute(pm_blocks_dict[pm], s.UNLOCKING_IDENTITY, '', str, False),
             building_modifiers=get_building_modifiers(pm_blocks_dict[pm]),
         )

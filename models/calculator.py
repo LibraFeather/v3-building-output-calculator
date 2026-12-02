@@ -4,6 +4,7 @@
 import itertools
 from collections import Counter
 
+from models.method_details import SIZE_REQUIRED, combination_details
 from models.tree import BuildingInfoTree
 from models.excel_output import ExcelOutput
 from utils.config import RunConfig
@@ -26,6 +27,7 @@ class Calculator:
         one_line_data_list = []
         combinations = itertools.product(*(pmg.pms for pmg in building.pmgs))
 
+        group_keys = [group.loc_key for group in building.pmgs]
         for combination in combinations:
             pms_set = {pm.loc_key for pm in combination}
             # 检查每个 pm 的 unlocking_production_methods 是否与 pms_set 有交集，除非它是空集
@@ -34,11 +36,15 @@ class Calculator:
                 for pm in combination
             )
 
-            if can_generate_data:
-                pmgs_list = [pmg.loc_key for pmg in building.pmgs]  # 这里使用localization_key防止重复
-                one_line_data = self.__generate_one_line_data(dict(zip(pmgs_list, combination)), building)
-                one_line_data = self.__calculate_data(one_line_data, building)
-                one_line_data_list.append(one_line_data)
+            if not can_generate_data:
+                continue
+            banned = set().union(*(pm.details.banned_laws for pm in combination))
+            if any(pm.details.required_laws and pm.details.required_laws <= banned for pm in combination):
+                continue
+
+            one_line_data = self.__generate_one_line_data(dict(zip(group_keys, combination)), building)
+            one_line_data = self.__calculate_data(one_line_data, building)
+            one_line_data_list.append(one_line_data)
         return one_line_data_list
 
     def __generate_one_line_data(self, pmg_to_combination_map: dict, building) -> dict:
@@ -83,8 +89,6 @@ class Calculator:
         techs_all = building.unlocking_techs.copy()
         unlocking_principles = []
         unlocking_identity = []
-        unlocking_laws = []
-        disallowing_laws = []
 
         for pmg, pm in pmg_to_combination_map.items():
             goods_input_add.update(pm.goods_add['input'])
@@ -106,8 +110,6 @@ class Calculator:
             add_object_to_list(pm.unlocking_principles, unlocking_principles)
             if pm.unlocking_identity:
                 unlocking_identity.append(pm.unlocking_identity)
-            add_object_to_list(pm.unlocking_laws, unlocking_laws)
-            add_object_to_list(pm.disallowing_laws, disallowing_laws)
 
         one_line_data['raw_data'] = {
             'goods_input': calculate_good(dict(goods_input_add), dict(goods_input_mult)),
@@ -122,8 +124,7 @@ class Calculator:
             'techs_all': ' '.join([tech.loc_value for tech in techs_all]),
             'unlocking_principles': ' '.join([principle.loc_value for principle in unlocking_principles]),
             'unlocking_identity': ' '.join([identity.loc_value for identity in unlocking_identity]),
-            'unlocking_laws': ' '.join([law.loc_value for law in unlocking_laws]),
-            'disallowing_laws': ' '.join([law.loc_value for law in disallowing_laws])
+            **combination_details(pmg_to_combination_map.values())
         }
 
         one_line_data['goods_data'] = {
@@ -151,6 +152,11 @@ class Calculator:
         rate_of_return = output_cost / input_cost if input_cost > 0 else 'Null'
         wage_weight = (sum(workforce[pop_type] * self.pop_type_info[pop_type].wage_weight for pop_type in workforce)
                        / workforce_population) if workforce_population else 'Null'
+
+        if building.recruits_units or any('profession_ratio' in pm.details.labels for pm in one_line_data['pm_data'].values()):
+            workforce_population = wage_weight = per_capita_profit = SIZE_REQUIRED
+            if subsistence_output:
+                profit = per_cc_profit = SIZE_REQUIRED
 
         one_line_data['processed_data'] = {
             'input_cost': input_cost,

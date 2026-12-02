@@ -1,6 +1,7 @@
 """
 树生成类
 """
+from models.method_details import read_method_details
 from utils.textproc import get_localization_dict, parse_modifiers_dict
 from utils.game_data_mapper import get_obj_types_dict
 from utils.config import RunConfig
@@ -20,13 +21,15 @@ class GameObjectBuilder:
             if obj_types != 'script_values':
                 obj_types_dict[obj_types] = error.check_objects_dict(obj_types_dict[obj_types])
 
-        self.loc = obj.get_loc(obj_types_dict, get_localization_dict(files))
+        translations = get_localization_dict(files)
+        self.loc = obj.get_loc(obj_types_dict, translations)
+        self.method_details = read_method_details(obj_types_dict['production_methods'],
+                                                  translations | self.loc, obj_types_dict['laws'])
 
         self.scrit_values = obj.get_scrit_values(obj_types_dict['script_values'])
         self.building_groups = obj.get_building_groups(obj_types_dict['building_groups'], self.loc)
         self.buildings = obj.get_buildings(obj_types_dict['buildings'], self.loc)
         self.goods = obj.get_goods(obj_types_dict['goods'], self.loc)
-        self.laws = obj.get_objs(obj_types_dict['laws'], self.loc)
         self.pop_types = obj.get_pop_types(obj_types_dict['pop_types'], self.loc)
         self.identities = obj.get_objs(obj_types_dict['power_bloc_identities'], self.loc)
         self.principles = obj.get_objs(obj_types_dict['power_bloc_principles'], self.loc)
@@ -96,6 +99,7 @@ class BuildingInfoTree:
                 loc_value=building.loc_value,
                 bg=bg,
                 display_bg=display_bg,
+                recruits_units=building.recruits_units,
                 pmgs=[self.pmgs_info[key] for key in groups],
                 unlocking_techs=[self.techs_info[tech]
                                  for tech in
@@ -229,12 +233,7 @@ class BuildingInfoTree:
                 unlocking_principles=[self.obj.principles[principle]
                                       for principle in error.check_existence(pm, pm.unlocking_principles,
                                                                              self.obj.principles)],
-                unlocking_laws=[self.obj.laws[law]
-                                for law in error.check_existence(pm, pm.unlocking_laws,
-                                                                 self.obj.laws)],
-                disallowing_laws=[self.obj.laws[law]
-                                  for law in error.check_existence(pm, pm.disallowing_laws,
-                                                                   self.obj.laws)],
+                details=self.obj.method_details[pm.loc_key],
                 unlocking_identity=self.obj.identities.get(error.check_existence(pm, pm.unlocking_identity,
                                                                                  self.obj.identities), '')
             )

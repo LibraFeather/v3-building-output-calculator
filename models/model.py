@@ -3,6 +3,7 @@
 """
 from dataclasses import dataclass
 from typing import Any
+from models.method_details import MethodDetails
 
 
 @dataclass
@@ -51,8 +52,6 @@ class PM(GameObject):
     unlocking_technologies: list
     unlocking_production_methods: list
     unlocking_principles: list
-    unlocking_laws: list
-    disallowing_laws: list
     unlocking_identity: str
     building_modifiers: BuildingModifier
 
@@ -75,6 +74,7 @@ class BuildingGroup(GameObject):
 @dataclass
 class Building(GameObject):
     required_construction: int | float | str
+    recruits_units: bool
     pmgs: list
     bg: str
     unlocking_techs: list
@@ -116,6 +116,7 @@ class TechInfo(Info):
 class BuildingInfo(Info):
     bg: BuildingGroup
     display_bg: BuildingGroup
+    recruits_units: bool
     pmgs: list
     unlocking_techs: list
     required_construction: int | float
@@ -130,9 +131,8 @@ class PMInfo(Info):
     unlocking_technologies: list
     unlocking_production_methods: frozenset[str] | None
     unlocking_principles: list
-    unlocking_laws: list
-    disallowing_laws: list
     unlocking_identity: str
+    details: MethodDetails
 
 
 # 生产方式群应用此类节点
