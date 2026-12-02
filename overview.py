@@ -27,7 +27,13 @@ RELIGIOUS_LAWS = {'law_state_religion': '国教', 'law_state_atheism': '国家�
 NOTE_THRESHOLD = 0.10
 STANDARD, WORKER, SLAVE = '标准条件', '剥削压榨', '暴力对待'
 TOBACCO_OPTIONS = {'lectors_tobacco', 'radio_stations_tobacco'}
+CHART_METRICS = {
+    '投入': 'input_cost', '产出': 'output_cost', '劳动力': 'workforce_population',
+    '利润': 'profit', SCORE: 'per_capita_profit', '回报率': 'rate_of_return',
+}
+BAR_COLORS = {'投入': '#f7d290', '产出': '#a9c9eb', '劳动力': '#ebc9de', '利润': '#9ad3df'}
 COLOR_SCALES = {
+    '回报率': ((245, 151, 153), (249, 247, 244), (119, 170, 220)),
     SCORE: ((244, 142, 130), (255, 232, 156), (107, 193, 135)),
 }
 
@@ -255,7 +261,7 @@ def select_rows(buildings, rules):
                 '建筑键': building.loc_key, '方式键': tuple(pm.loc_key for pm in methods),
                 '方案': principle_text, '原则': principle_text, '法律条件': conditions, '工作条件': tier,
                 '工作方式名': next((pm.loc_value for pm in methods if pm.loc_key in TOBACCO_OPTIONS), ''),
-                **slots, SCORE: score,
+                **slots, **{label: metrics.get(key) for label, key in CHART_METRICS.items()},
             }
             for bucket in buckets:
                 if bucket not in tiers:
@@ -343,13 +349,17 @@ def render(rows, counts, target, version):
     body, strong, note = font(22), font(22, True), font(20)
     method_keys = [k for k in ('基础','次要','自动化','其他','其他2') if any(r.get(k) for r in rows)]
     method_keys += sorted({k for row in rows for k in row if isinstance(k, int)})
-    keys = ['排名', '类型', '建筑', *method_keys, SCORE, '特例']
+    keys = ['排名', '类型', '建筑', *method_keys, *CHART_METRICS, '特例']
 
     def title(k):
         return f'方式 {k+1}' if isinstance(k,int) else k
 
     def display(row, k):
         v = row.get(k)
+        if k in CHART_METRICS and (not isinstance(v, (float, int)) or not isfinite(v)):
+            return '—'
+        if k == '回报率':
+            return f'{v:.2%}'
         if isinstance(v,(float,int)):
             return f'{v:,.2f}'.rstrip('0').rstrip('.')
         return str(v).replace('‑', '-') if v else ''
@@ -369,7 +379,9 @@ def render(rows, counts, target, version):
     palette = ['#c6ddea','#d1e5cb','#e8d8bd','#b9dedb','#e2d4eb','#f4dbab','#ebcfc8',
                '#d3deef','#d8e4b5','#c4dfcc','#ddd6c1','#bbd3ed','#e1d5bd']
     colors = {name:palette[i % len(palette)] for i,name in enumerate(categories)}
-    colors_by_score = metric_colors((r[SCORE] for r in rows), COLOR_SCALES[SCORE])
+    scales = {k: metric_colors((r[k] for r in rows), stops) for k, stops in COLOR_SCALES.items()}
+    maxima = {k: max((r[k] for r in rows if isinstance(r[k], (int, float)) and isfinite(r[k])), default=0)
+              for k in BAR_COLORS}
     x = left
     for k, w in zip(keys, widths):
         d.rectangle((x,top,x+w-1,top+head-1), fill='#1c687c')
@@ -379,16 +391,19 @@ def render(rows, counts, target, version):
             base = '#ffffff' if i % 2 == 0 else '#f5f7f7'
             if k in ('建筑','类型'):
                 base = colors[r['类型']]
-            if k == SCORE:
-                base = colors_by_score[r[SCORE]]
+            if k in scales:
+                base = scales[k].get(r[k], '#eceff0')
             d.rectangle((x,y,x+w-1,y+step-1), fill=base)
-            numeric = k == SCORE
+            if k in BAR_COLORS and isinstance(r[k], (int, float)) and isfinite(r[k]) and r[k] > 0:
+                length = max(1, round((w-4) * (r[k] / maxima[k])))
+                d.rectangle((x+2, y+6, x+1+length, y+step-7), fill=BAR_COLORS[k])
+            numeric = k in CHART_METRICS
             draw_text((x+w-10 if numeric else x+10,y+step/2),display(r,k),
                    font=body,anchor='rm' if numeric else 'lm',fill='#153442')
             d.line((x,y+step-1,x+w-1,y+step-1),fill='#ccd8d9')
         x += w
         d.line((x-1,top,x-1,table_end-1),fill='#bacacc')
-    draw_text((left,table_end+17),'一级满员、商品基础价，年人均利润未扣工资。特例列显示差幅至少 10% 的一项方案，完整条件见建筑分表。',font=note,fill='#405967')
+    draw_text((left,table_end+17),'一级满员、商品基础价。投入、产出和利润按周计，人均利润按年计，未扣工资。回报率为产出÷投入，零投入记为“—”。特例列显示差幅至少 10% 的一项方案，完整条件见建筑分表。',font=note,fill='#405967')
     target.parent.mkdir(parents=True, exist_ok=True)
     image.save(target, format='PNG')
 
