@@ -50,7 +50,7 @@ class OverviewTests(unittest.TestCase):
                 self.assertEqual(result[0]['方式键'], (broad['pm_data']['base'].loc_key,))
         result, _ = select_rows([(building('art'), [row('first', 6, banned=('a',)),
             row('incomparable', 6, banned=('b',)), row('unrestricted', 5)])], rules)
-        self.assertEqual(result[0]['方式键'], ('first',))
+        self.assertEqual([r['方式键'] for r in result], [('first',), ('incomparable',)])
 
     def test_rank_by_baseline_keep_distinct_improvements_then_conditional_only(self):
         data = [(building('b'), [row('base',5), row('improved',30,'p1'), row('other',20,'p2'),
@@ -89,7 +89,8 @@ class OverviewTests(unittest.TestCase):
                 (building('b'), [row('loss', 0), row('debt', 10, required=('law_debt_slavery',))])]
         rows, counts = select_rows(data, {'buildings': {}, 'production_methods': {}})
         self.assertEqual([(r['排名'], r['方案']) for r in rows], [
-            ('1', '禁止蓄奴 · 无原则'), ('法律增益', '奴隶贸易 · 无原则'), ('附', '债务奴隶制 · 无原则')])
+            ('1', '禁止蓄奴 · 无原则 · 须奴隶贸易或outside_group'),
+            ('法律增益', '奴隶贸易 · 无原则 · outside_group时禁用'), ('附', '债务奴隶制 · 无原则')])
         self.assertEqual(counts['conditional_rows'], 1)
 
     def test_plantations_rank_by_standard_and_keep_all_real_tiers_even_on_ties(self):
@@ -117,6 +118,33 @@ class OverviewTests(unittest.TestCase):
         rows, _ = select_rows(data, {'buildings': {}, 'production_methods': {}})
         self.assertEqual([r['排名'] for r in rows], ['1', '剥削压榨', '烟草特有'])
         self.assertIn('同名原则', rows[-1]['方案'])
+
+    def test_new_work_method_preserves_all_tiers_and_uses_its_original_name(self):
+        b = building('sugar')
+        rr = [row('default_labour', 5), row('worker_exploitation_sugar', 7),
+              row('slave_exploitation_sugar', 9), row('future', 11)]
+        b.pmgs[0].pms = [x['pm_data']['base'] for x in rr]
+        rr[-1]['pm_data']['base'].loc_value = '未来方式'
+        result, _ = select_rows([(b, rr)], {'buildings': {}, 'production_methods': {}})
+        self.assertEqual([r['排名'] for r in result], ['1', '剥削压榨', '暴力对待', '待归类'])
+        self.assertEqual(result[-1]['基础'], '未来方式')
+
+    def test_urban_center_ranks_by_free_church_with_both_special_laws(self):
+        rr = [row('state', 12, required=('law_state_religion',)),
+              row('atheism', 12, required=('law_state_atheism',)),
+              row('free', 10, banned=('law_state_religion', 'law_state_atheism'))]
+        result, _ = select_rows([(building('building_urban_center'), rr)],
+                                {'buildings': {}, 'production_methods': {}})
+        self.assertEqual([r['方式键'][0] for r in result], ['free', 'state', 'atheism'])
+        self.assertIn('须国家无神论', result[-1]['方案'])
+
+    def test_equal_score_under_exclusive_slavery_law_is_not_suppressed(self):
+        trade = 'law_slave_trade'
+        rr = [row('a', 10, banned=(trade,)), row('b', 10, required=(trade,))]
+        result, _ = select_rows([(building('ordinary'), rr)], {'buildings': {}, 'production_methods': {}})
+        self.assertEqual([r['方式键'][0] for r in result], ['a', 'b'])
+        self.assertEqual(result[1]['排名'], '条件方案')
+        self.assertIn('奴隶贸易', result[1]['方案'])
 
     def test_refuses_excel_as_a_chart_destination(self):
         with self.assertRaisesRegex(ValueError, 'PNG'):
