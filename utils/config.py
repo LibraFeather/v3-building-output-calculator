@@ -25,10 +25,10 @@ else:
 def check_path(path: str, path_type: str):
     if os.path.exists(path):
         return path
-    wrong_path(path, path_type)
-    if path_type == 'MOD_PATH':
+    if path_type == 'MOD_PATH' and path == '':
         return '_input'
     else:
+        wrong_path(path, path_type)
         return ''
 
 

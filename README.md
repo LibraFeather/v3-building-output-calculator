@@ -33,7 +33,7 @@ Calista C.Manstainne，Recognized User L，02/12/2024
 
 ## 使用方法
 
-1. **配置游戏文件路径**：打开`config\path.json`文件，将`VANILLA_PATH`修改为`Victoria 3\game`的路径。  
+1. **配置游戏文件路径**：打开`config\config.json`文件，将`VANILLA_PATH`修改为`Victoria 3\game`的路径。  
    示例：
    ```json
    {
