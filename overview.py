@@ -12,6 +12,28 @@ from utils.config import RunConfig
 
 RULES = Path(__file__).resolve().parent / 'config' / 'overview_blacklist.json'
 SCORE = '人均利润'
+COLOR_SCALES = {
+    SCORE: ((244, 142, 130), (255, 232, 156), (107, 193, 135)),
+    '回报率': ((245, 151, 153), (249, 247, 244), (119, 170, 220)),
+}
+
+
+def metric_colors(values, stops):
+    """Map the column's finite values linearly from low through middle to high."""
+    numbers = {v for v in values if isinstance(v, (int, float)) and isfinite(v)}
+    if not numbers:
+        return {}
+    low, high = min(numbers), max(numbers)
+    if low == high:
+        return {low: stops[1]}
+    result = {}
+    for value in numbers:
+        t = 2 * ((value - low) / (high - low))
+        segment = min(int(t), 1)
+        fraction = t - segment
+        result[value] = tuple(round(a + fraction * (b - a))
+                              for a, b in zip(stops[segment], stops[segment + 1]))
+    return result
 
 
 def blocked_keys(groups):
@@ -124,7 +146,7 @@ def render(rows, counts, target, version):
     def display(row, k):
         v = row.get(k)
         if k == '回报率':
-            return f'{v:.2%}' if isinstance(v,(float,int)) else '—'
+            return f'{v:.2%}' if isinstance(v,(float,int)) and isfinite(v) else '—'
         if isinstance(v,(float,int)):
             return f'{v:,.2f}'.rstrip('0').rstrip('.')
         return str(v) if v else ''
@@ -145,6 +167,7 @@ def render(rows, counts, target, version):
     colors = {name:palette[i % len(palette)] for i,name in enumerate(categories)}
     bars = dict(zip(metrics,['#f7d290','#a9c9eb','#ebc9de','#9ad3df']))
     maxima = {k:max(r[k] for r in rows) for k in bars}
+    scales = {k: metric_colors((r.get(k) for r in rows), stops) for k, stops in COLOR_SCALES.items()}
     x = left
     for k, w in zip(keys, widths):
         d.rectangle((x,top,x+w-1,top+head-1), fill='#1c687c')
@@ -157,8 +180,8 @@ def render(rows, counts, target, version):
                 base = colors[r['类型']]
             if k == '方案' and is_variant:
                 base = '#c8e6d4'
-            if k == SCORE:
-                base = '#deebce'
+            if k in scales:
+                base = scales[k].get(r.get(k), '#eceff0')
             d.rectangle((x,y,x+w-1,y+step-1), fill=base)
             if k in bars and r[k]>0 and maxima[k]>0:
                 end = max(1,round((w-4)*r[k]/maxima[k]))
@@ -169,7 +192,7 @@ def render(rows, counts, target, version):
             d.line((x,y+step-1,x+w-1,y+step-1),fill='#ccd8d9')
         x += w
         d.line((x-1,top,x-1,height-97),fill='#bacacc')
-    d.text((left,height-74),'一级满员 · 商品基础价 · 人均利润按年折算，未扣工资。无原则方案仍受科技、法律和投入条件约束。',font=note,fill='#405967')
+    d.text((left,height-74),'一级满员 · 商品基础价 · 人均利润按年折算，未扣工资。无原则方案仍受科技、法律和投入条件约束。色阶从低到高：人均利润 红→黄→绿，回报率 红→白→蓝。',font=note,fill='#405967')
     d.text((left,height-42),'增益行列出采用原则后的人均利润；同收益只列无原则解。附表示仅有原则方案盈利。零投入的回报率以“—”表示。',font=note,fill='#405967')
     target.parent.mkdir(parents=True, exist_ok=True)
     image.save(target, format='PNG')

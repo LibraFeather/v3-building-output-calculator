@@ -2,7 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace as Obj
 import unittest
 
-from overview import generate, select_rows
+from overview import COLOR_SCALES, generate, metric_colors, select_rows
 
 
 def building(key):
@@ -17,6 +17,15 @@ def row(key, score, principle=None):
 
 
 class OverviewTests(unittest.TestCase):
+    def test_metric_colors_follow_numeric_distance_and_ignore_missing_values(self):
+        for stops in COLOR_SCALES.values():
+            colors = metric_colors([1, 2, 3, 3, 5, 'Null', None, float('inf')], stops)
+            self.assertEqual(set(colors), {1, 2, 3, 5})
+            self.assertEqual([colors[i] for i in (1, 3, 5)], list(stops))
+            self.assertEqual(colors[2], tuple(round((a+b)/2) for a,b in zip(stops[0], stops[1])))
+            self.assertEqual(metric_colors([7, 7], stops), {7: stops[1]})
+            self.assertEqual(metric_colors(['Null'], stops), {})
+
     def test_blacklist_precedes_choice_and_never_mutates_input(self):
         rules = {'buildings': {'历史': ['special']}, 'production_methods': {'地区': ['limited']}}
         data = [(building('special'), [row('normal', 100)]),
