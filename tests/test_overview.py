@@ -39,6 +39,19 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(data[1][1][0]['processed_data']['per_capita_profit'], 90)
         self.assertEqual(counts['input_rows'], 4)
 
+    def test_tied_income_prefers_less_restrictive_laws_in_either_order(self):
+        rules = {'buildings': {}, 'production_methods': {}}
+        for strict, broad in [
+            (row('patronage', 10.4, banned=('command', 'cooperative')), row('artists', 10.4)),
+            (row('narrow', 5, required=('a',)), row('wide', 5, required=('a', 'b'))),
+        ]:
+            for choices in ([strict, broad], [broad, strict]):
+                result, _ = select_rows([(building('art'), choices)], rules)
+                self.assertEqual(result[0]['方式键'], (broad['pm_data']['base'].loc_key,))
+        result, _ = select_rows([(building('art'), [row('first', 6, banned=('a',)),
+            row('incomparable', 6, banned=('b',)), row('unrestricted', 5)])], rules)
+        self.assertEqual(result[0]['方式键'], ('first',))
+
     def test_rank_by_baseline_keep_distinct_improvements_then_conditional_only(self):
         data = [(building('b'), [row('base',5), row('improved',30,'p1'), row('other',20,'p2'),
                                  row('same',5,'p3'), row('weak',4,'p4')]),
@@ -78,6 +91,32 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual([(r['排名'], r['方案']) for r in rows], [
             ('1', '禁止蓄奴 · 无原则'), ('法律增益', '奴隶贸易 · 无原则'), ('附', '债务奴隶制 · 无原则')])
         self.assertEqual(counts['conditional_rows'], 1)
+
+    def test_plantations_rank_by_standard_and_keep_all_real_tiers_even_on_ties(self):
+        bad = ('law_regulatory_bodies', 'law_worker_protections', 'law_factory_councils')
+        no_slaves = (BASE_LAW, 'law_debt_slavery', 'law_colonial_slavery')
+        rules = {'buildings': {}, 'production_methods': {}}
+        data = [(building('sugar'), [row('slave_exploitation_sugar', 20, banned=no_slaves),
+                                     row('worker_exploitation_sugar', 5, banned=bad),
+                                     row('default_labour', 5, banned=('law_slave_trade',))]),
+                (building('other'), [row('generic', 7)])]
+        rows, counts = select_rows(data, rules)
+        self.assertEqual([(r['排名'], r['人均利润']) for r in rows],
+                         [('1', 7), ('2', 5), ('剥削压榨', 5), ('暴力对待', 20)])
+        self.assertEqual(rows[1]['方案'], '奴隶贸易时禁用')
+        self.assertEqual(rows[2]['方案'], '排除 3 项法律〔1〕')
+        self.assertIn('监管机构', rows[2]['法律图注'])
+        self.assertEqual(rows[3]['方案'], '须奴隶贸易或遗留奴隶制')
+        self.assertNotIn('法律图注', rows[3])
+        self.assertEqual(counts['extras'], 2)
+
+    def test_tobacco_only_shows_existing_options_and_retains_principle_requirements(self):
+        data = [(building('tobacco'), [row('default_labour_tobacco', 8),
+            row('worker_exploitation_tobacco', 6), row('lectors_tobacco', 7),
+            row('radio_stations_tobacco', 12, 'p')])]
+        rows, _ = select_rows(data, {'buildings': {}, 'production_methods': {}})
+        self.assertEqual([r['排名'] for r in rows], ['1', '剥削压榨', '烟草特有'])
+        self.assertIn('同名原则', rows[-1]['方案'])
 
     def test_refuses_excel_as_a_chart_destination(self):
         with self.assertRaisesRegex(ValueError, 'PNG'):
