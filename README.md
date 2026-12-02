@@ -1,4 +1,4 @@
-# 建筑产值简易计算工具v0.8.3
+# 建筑产值简易计算工具 v0.9.0
 
 Calista C.Manstainne，Recognized User L，02/12/2024
 
@@ -6,7 +6,7 @@ Calista C.Manstainne，Recognized User L，02/12/2024
 
 - 通过读取游戏文件，自动计算建筑的产出信息，结果以excel文件形式输出，以方便使用者在excel中处理数据。
 
-适配游戏版本：1.8.3，在更高或更低版本下运行可能发生意料之外的错误。
+v0.9.0 已用 Victoria 3 1.15.2 的原版数据和小型 Mod 样例验证。计算口径见下文。
 
 ## 版本说明
 
@@ -29,7 +29,7 @@ Calista C.Manstainne，Recognized User L，02/12/2024
     ```cmd
     pip install openpyxl
     ```
-4. 建议安装时关闭科学上网，否则有可能报错。
+也可以在源码目录运行 `python -m pip install -r requirements.txt` 一次安装两项依赖。
 
 ## 使用方法
 
@@ -65,7 +65,7 @@ Calista C.Manstainne，Recognized User L，02/12/2024
 1. 本工具可以计算mod建筑的产值，但是可能因为代码格式导致程序出错。
 2. 在运行过程中，如果遇到异常，本工具会尝试显示异常原因。
 3. 计算mod建筑时，可以选择：
-   1. 在`config\path.json`文件里将`MOD_PATH`修改为mod的路径，程序会自动读取`metadata.json`，以确定哪些文件夹需要覆盖原版文件。  
+   1. 在`config\config.json`文件里将`MOD_PATH`修改为mod的路径，程序会自动读取`metadata.json`，以确定哪些文件夹需要覆盖原版文件。
       示例：
       ```json
       {
@@ -73,11 +73,10 @@ Calista C.Manstainne，Recognized User L，02/12/2024
       }
       ```
    2. 将mod文件复制进`_input`文件夹（不是整个mod文件夹，而是mod文件夹内的文件）。
-4. mod建筑的本地化名称不能超过50个字符，否则会被替换为dummy，以避免因为文件路径过长而无法输出。
+4. 长建筑名在总表中完整显示；文件名中超过 50 字符的显示名使用 dummy，保留建筑键。同名建筑和同一组中同译名的生产方式在表内附上内部键。
 5. 在显示建筑组时，如果建筑组的根建筑组是`bg_manufacturing`，那么显示的建筑组将会是`bg_manufacturing`的下一级子建筑组（如果存在）。
 其他建筑组均只会显示根建筑组。
-6. 在生成总表时，如果所有建筑的生产方式都小于五个，那么本工具会试图把所有的自动化生产方式都归类到一列（需要生产方式组的中文本地化为“自动化”）。
-如果四个生产方式都不满足条件，第三个生产方式组的生产方式会出现在“自动化”列下。
+6. 总表对最多四个生产方式组使用常用列。按组键中的独立 automation 字段或组译名“自动化”识别，将首个匹配组放入自动化列，其他组保留相对顺序。四个组均无法识别时，第 4 个放入“其他2”。有建筑超过四组时，总表沿用按原顺序编号的列。
 7. 程序只会识别`<pm>.building_modifiers`中的一部分`modifier`：
    1. `workforce_scaled`和`level_scaled`中的
       1. `goods_input/output_<good>_add`
@@ -85,8 +84,7 @@ Calista C.Manstainne，Recognized User L，02/12/2024
    2. `unscaled`中的
       1. `goods_input/output_<good>_add/mult`
 8. 程序会将`technology`的`era`转化为`int`变量，解析方式是通过正则表达式捕获`era`变量中的第一段连续数字，这可能无法处理某些命名。
-9. 由于原则组下的原则在原版中不存在对应的本地化文本，因此本工具会先通过正则表达式捕获`principle_(?P<name>[\w\-]+?)_(?P<value>\d+)`，然后寻找
-`principle_group_<name>`的本地化文本，这可能无法处理某些命名。
+9. 原则名优先使用直接译文，其次按常规命名规则寻找原则组翻译，自定义名称缺少译文时显示内部键。
 10. 本程序可能无法正确处理本地化中的`replace`文件夹。
 
 ### 程序逻辑简述
@@ -96,7 +94,13 @@ Calista C.Manstainne，Recognized User L，02/12/2024
 4. 处理嵌套字典，将`RawGameObject`类变为有各自独特属性的`GameObject`类。这一步会检测游戏对象是否有特定的属性，和属性的类型是否正确，
 比如检测某个商品的基础价格是否存在，以及是否是整数或浮点数。
 5. 将`GameObject`类转变为`Info`类，使其能够被`Calculator`类处理。这一步会检测游戏对象的某些属性是否有定义，比如建筑的建筑组是否存在。
-6. 由`Calculator`类进行计算并输出为excel表格。
+6. 由计算器生成生产方式组合和收支，Excel 导出模块生成总表与分表。
+
+## 启动与开发
+
+从程序所在目录启动可直接使用包内的配置和输入目录。配置文件相对于源码入口或 EXE 定位，相对游戏路径、Mod 路径和输出目录按启动时的工作目录解析。输出目录会自动创建。已有工作簿可能来自之前的版本或 Mod，比较两次结果时请分别使用空目录。
+
+源码可运行 `python main.py --version` 查看版本，运行 `python -m unittest discover -s tests -v` 执行回归测试。Windows 打包使用 PyInstaller 6.14.2，安装后在 PowerShell 运行 `.\build.ps1`。打包后的 `dist` 包含 EXE 和配套配置。
 
 ## 许可证
 本项目采用 [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.en.html#license-text) 许可证。

@@ -22,9 +22,8 @@ OBJ_TYPE_PATH_DICT = {
 }
 
 
-def get_objs_dict(folder_path: str, path='common') -> dict:
-    return tp.get_nested_dict_from_path(os.path.join(path, folder_path))
-
-
-def get_obj_types_dict(obj_types_list: list) -> dict:
-    return {obj_type: get_objs_dict(OBJ_TYPE_PATH_DICT[obj_type]) for obj_type in obj_types_list}
+def get_obj_types_dict(files) -> dict:
+    return {
+        kind: tp.convert_path_to_game_objects_dict(files.paths(os.path.join('common', folder)))
+        for kind, folder in OBJ_TYPE_PATH_DICT.items()
+    }

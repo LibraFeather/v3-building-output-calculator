@@ -1,44 +1,48 @@
-"""
-配置文件
-"""
-import os
+"""Settings for one calculation. Relative paths use the launch directory."""
+from dataclasses import dataclass, field
+from math import isfinite
+from pathlib import Path
 
-from utils.config_loader import open_json
-
-config = open_json('config\\config.json')
-
-
-if isinstance(config, dict):
-    MOD_PATH = config.get('MOD_PATH', '_input')
-    VANILLA_PATH = config.get('VANILLA_PATH', '')
-    LOCALIZATION = config.get('LOCALIZATION', 'simp_chinese')
-
-    GOODS_COST_OFFSET = config.get('GOODS_COST_OFFSET', {})
-else:
-    MOD_PATH = '_input'
-    VANILLA_PATH = ''
-    LOCALIZATION = 'simp_chinese'
-
-    GOODS_COST_OFFSET = {}
+from constants.path import OUTPUT_PATH
+from utils.config_loader import application_dir, read_object
 
 
-def check_path(path: str, path_type: str):
-    if os.path.exists(path):
-        return path
-    if path_type == 'MOD_PATH' and path == '':
-        return '_input'
-    else:
-        wrong_path(path, path_type)
-        return ''
+@dataclass
+class RunConfig:
+    vanilla: Path | None
+    mod: Path | None
+    output: Path
+    language: str = 'simp_chinese'
+    prices: dict = field(default_factory=dict)
+    warnings: dict = field(default_factory=dict)
 
+    @classmethod
+    def load(cls, app_dir=None, work_dir=None):
+        directory = (Path(app_dir) if app_dir else application_dir()) / 'config'
+        base = Path(work_dir or Path.cwd()).resolve()
+        data = read_object(directory / 'config.json')
+        warnings = read_object(directory / 'warning_settings.json')
 
-def wrong_path(path: str, path_type: str):
-    print(f"错误：路径错误，{path_type}.{path}")
+        def directory_for(key, default):
+            raw = data.get(key) or default
+            if isinstance(raw, str) and raw:
+                path = base / raw
+                if path.is_dir():
+                    return path
+            print(f"提醒：找不到输入目录 {key}，{raw}")
+            return None
 
+        prices = {}
+        offsets = data.get('GOODS_COST_OFFSET', {})
+        if isinstance(offsets, dict):
+            for key, value in offsets.items():
+                if type(value) in (float, int) and isfinite(value):
+                    prices[key] = value
+                else:
+                    print(f"提醒：商品价格倍率无效，{key} 使用 1")
+        return cls(directory_for('VANILLA_PATH', ''), directory_for('MOD_PATH', '_input'),
+                   base / OUTPUT_PATH / 'buildings', data.get('LOCALIZATION', 'simp_chinese'),
+                   prices, warnings)
 
-def get_mod_path():
-    return check_path(MOD_PATH, 'MOD_PATH')
-
-
-def get_vanilla_path():
-    return check_path(VANILLA_PATH, 'VANILLA_PATH')
+    def warning_enabled(self, name, default):
+        return str(self.warnings.get(name, default)).lower() == 'true'

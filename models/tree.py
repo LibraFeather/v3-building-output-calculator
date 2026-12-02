@@ -1,9 +1,10 @@
 """
 树生成类
 """
-from utils.textproc import parse_modifiers_dict
+from utils.textproc import get_localization_dict, parse_modifiers_dict
 from utils.game_data_mapper import get_obj_types_dict
-from utils.config import GOODS_COST_OFFSET
+from utils.config import RunConfig
+from utils.pathproc import GameFiles
 
 import utils.error as error
 import utils.obj as obj
@@ -12,16 +13,14 @@ import models.model as mm
 
 
 class GameObjectBuilder:
-    def __init__(self):
-        local_obj_types = ['buildings', 'building_groups', 'goods', 'laws', 'pop_types', 'power_bloc_identities',
-                           'power_bloc_principles', 'production_method_groups', 'production_methods', 'script_values',
-                           'technologies']
-        obj_types_dict = get_obj_types_dict(local_obj_types)
+    def __init__(self, files=None):
+        files = files or GameFiles(RunConfig.load())
+        obj_types_dict = get_obj_types_dict(files)
         for obj_types in obj_types_dict:
             if obj_types != 'script_values':
                 obj_types_dict[obj_types] = error.check_objects_dict(obj_types_dict[obj_types])
 
-        self.loc = obj.get_loc(obj_types_dict)
+        self.loc = obj.get_loc(obj_types_dict, get_localization_dict(files))
 
         self.scrit_values = obj.get_scrit_values(obj_types_dict['script_values'])
         self.building_groups = obj.get_building_groups(obj_types_dict['building_groups'], self.loc)
@@ -37,10 +36,11 @@ class GameObjectBuilder:
 
 
 class BuildingInfoTree:
-    def __init__(self):
-        self.obj = GameObjectBuilder()
+    def __init__(self, config=None):
+        config = config or RunConfig.load()
+        self.obj = GameObjectBuilder(GameFiles(config))
 
-        self.goods_info = self.__get_goods_info()
+        self.goods_info = self.__get_goods_info(config.prices)
         self.techs_info = self.__get_techs_info()
 
         self.bgs_info = self.__get_bgs_info()
@@ -48,14 +48,12 @@ class BuildingInfoTree:
         self.pmgs_info = self.__get_pmgs_info()
         self.buildings_info = self.__get_buildings_info()
 
-        self.automation_pm_list = self.__get_automation_pm_list()
-
-    def __get_goods_info(self):
+    def __get_goods_info(self, prices):
         return {
             good.loc_key: mm.GoodInfo(
                 loc_key=good.loc_key,
                 loc_value=good.loc_value,
-                cost=good.cost * GOODS_COST_OFFSET.get(good.loc_key, 1)
+                cost=good.cost * prices.get(good.loc_key, 1)
             )
             for good in self.obj.goods.values()
         }
@@ -78,8 +76,8 @@ class BuildingInfoTree:
                 bgs_info[bg.parent_group] = mm.BuildingGroup(
                     path='',
                     obj_type='building_groups',
-                    loc_key='bg.parent',
-                    loc_value='bg.parent',
+                    loc_key=bg.parent_group,
+                    loc_value=bg.parent_group,
                     parent_group=''
                 )
         return bgs_info
@@ -88,7 +86,7 @@ class BuildingInfoTree:
         buildings_info = {}
         for building in self.obj.buildings.values():
             bg = error.check_existence(building, building.bg, self.obj.building_groups)
-            display_bg = self.__gat_display_bg(bg)
+            display_bg = self.__get_display_bg(bg)
             buildings_info[building.loc_key] = mm.BuildingInfo(
                 loc_key=building.loc_key,
                 loc_value=building.loc_value,
@@ -114,7 +112,7 @@ class BuildingInfoTree:
             bg_chain.append(bg)
         return bg_chain
 
-    def __gat_display_bg(self, bg: str) -> mm.BuildingGroup:
+    def __get_display_bg(self, bg: str) -> mm.BuildingGroup:
         if not bg:
             return mm.BuildingGroup(
                 path='',
@@ -124,6 +122,8 @@ class BuildingInfoTree:
                 parent_group=''
             )
         bg_chain = self.__get_building_groups_chain(bg)
+        if not bg_chain:
+            return self.bgs_info[bg]
         if len(bg_chain) > 1 and bg_chain[-1] == 'bg_manufacturing':
             return self.bgs_info[bg_chain[-2]]
         else:
@@ -210,6 +210,8 @@ class BuildingInfoTree:
             update_pm_modifiers_dict(s.LEVEL_SCALED)
             update_pm_modifiers_dict(s.UNSCALED)
 
+            # Retain declared keys: an unresolved prerequisite must still restrict this method.
+            error.check_existence(pm, pm.unlocking_production_methods, self.obj.pms)
             pms_info_dict[pm.loc_key] = mm.PMInfo(
                 loc_key=pm.loc_key,
                 loc_value=pm.loc_value,
@@ -220,8 +222,7 @@ class BuildingInfoTree:
                 unlocking_technologies=[self.techs_info[tech]
                                         for tech in error.check_existence(pm, pm.unlocking_technologies,
                                                                           self.obj.technologies)],
-                unlocking_production_methods=error.check_existence(pm, pm.unlocking_production_methods,
-                                                                   self.obj.pms),
+                unlocking_production_methods=pm.unlocking_production_methods,
                 unlocking_principles=[self.obj.principles[principle]
                                       for principle in error.check_existence(pm, pm.unlocking_principles,
                                                                              self.obj.principles)],
@@ -235,7 +236,3 @@ class BuildingInfoTree:
                                                                                  self.obj.identities), '')
             )
         return pms_info_dict
-
-    def __get_automation_pm_list(self):
-        return [pm for pmg in self.obj.pmgs.values() if pmg.loc_value == '自动化' for pm in
-                pmg.pms]

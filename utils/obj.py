@@ -7,8 +7,7 @@ import models.model as mm
 import constants.str as s
 
 
-def get_loc(objs_dict: dict) -> dict:
-    global_loc_dict = tp.get_localization_dict()
+def get_loc(objs_dict: dict, global_loc_dict: dict) -> dict:
     local_loc_dict = {}
 
     keys_by_type = {obj_type: list(objs_dict[obj_type].keys()) for obj_type in
@@ -27,7 +26,6 @@ def get_loc(objs_dict: dict) -> dict:
 
     tp.calibrate_loc_dict(local_loc_dict, global_loc_dict)  # 替换字典中的$<字符>$
 
-    error.check_long_building_name(local_loc_dict, keys_by_type['buildings'])  # 处理过长的建筑名称
 
     return local_loc_dict
 
@@ -56,18 +54,6 @@ def get_building_groups(bg_blocks_dict: dict, loc_dict: dict) -> dict:
         )
         for bg in bg_blocks_dict
     }
-
-    no_def_bgs_info_dict = {}
-    for bg in bgs_dict.values():  # 把不存在的父建筑组加上
-        bg_key = bg.parent_group
-        if bg_key not in bg_blocks_dict and bg_key:
-            no_def_bgs_info_dict[bg_key] = mm.BuildingGroup(
-                loc_key=bg_key,
-                loc_value=bg_key,
-                path='',
-                obj_type='building_groups',
-                parent_group=''
-            )
 
     return bgs_dict
 

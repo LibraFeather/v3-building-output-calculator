@@ -4,21 +4,21 @@
 import os.path
 import re
 
-from utils.config_loader import open_json
-from utils.config import VANILLA_PATH
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from utils.config import RunConfig
+
+_settings = ContextVar('diagnostic_settings', default=RunConfig(None, None, Path('.')))
 
 
-config = open_json('config\\warning_settings.json')
-
-
-if config is not None:
-    SHOW_DUPLICATE_KEY_WARNING = config.get('SHOW_DUPLICATE_KEY_WARNING', 'True') == 'True'
-    SHOW_LOCALIZATION_WARNING = config.get('SHOW_LOCALIZATION_WARNING', 'True') == 'True'
-    SHOW_LACK_LOCALIZATION_WARNING = config.get('SHOW_LACK_LOCALIZATION_WARNING', 'False') == 'True'
-else:
-    SHOW_DUPLICATE_KEY_WARNING = True
-    SHOW_LOCALIZATION_WARNING = True
-    SHOW_LACK_LOCALIZATION_WARNING = False
+@contextmanager
+def diagnostic_settings(config):
+    token = _settings.set(config)
+    try:
+        yield
+    finally:
+        _settings.reset(token)
 
 
 # ------------------------------------------------------------------------------------------
@@ -49,7 +49,7 @@ def lack_attribute(*object_names, attribute: str, value=None, show_error=False):
 
 
 def lack_localization(object_name: str, show_error=True):
-    if SHOW_LACK_LOCALIZATION_WARNING and show_error:
+    if _settings.get().warning_enabled('SHOW_LACK_LOCALIZATION_WARNING', False) and show_error:
         print(f"提醒：本地化缺失，{object_name}")
 
 
@@ -178,9 +178,12 @@ def get_localization(key: str, loc_dict: dict, show_error=True) -> str:
 
 def localize_principle(local_loc_dict: dict, principles: list, global_loc_dict: dict):
     for principle in principles:
+        if principle in global_loc_dict:
+            local_loc_dict[principle] = global_loc_dict[principle]
+            continue
         principle_match = re.search(r"principle_(?P<name>[\w\-]+?)_(?P<value>\d+)", principle)
         if principle_match is None:
-            local_loc_dict[principles] = principle
+            local_loc_dict[principle] = principle
             continue
         principle_group = 'principle_group_' + principle_match.group('name')
         if principle_group in global_loc_dict:
@@ -189,14 +192,6 @@ def localize_principle(local_loc_dict: dict, principles: list, global_loc_dict: 
         else:
             lack_localization(principle_group)
             local_loc_dict[principle] = principle
-
-
-def check_long_building_name(loc_dict: dict, buildings: list):
-    for building in buildings:  # dummy building的本地化值过长，需要被替换，这里用本地化值的长度作为依据
-        if len(loc_dict[building]) > 50:
-            replace = 'dummy'
-            print(f"提醒：本地化值过长，{building}，因此被{replace}代替")
-            loc_dict[building] = replace
 
 
 # ------------------------------------------------------------------------------------------
@@ -260,27 +255,14 @@ def check_bracket(path: str):
 
 
 def duplicate_key(key: str, path=None):
-    if SHOW_DUPLICATE_KEY_WARNING:
+    if _settings.get().warning_enabled('SHOW_DUPLICATE_KEY_WARNING', True):
         if path is None:
             return print(f"提醒：重复对象，{key}")
         key_type = 'Mod'
-        if is_subpath(VANILLA_PATH, path):
+        if _settings.get().vanilla and Path(path).is_relative_to(_settings.get().vanilla):
             key_type = 'Vanilla'
         path = os.path.basename(path)
         print(f"提醒：重复对象，{key_type}.{path}.{key}")
-
-
-def is_subpath(parent, child):
-    """
-    duplicate_key的子函数
-    """
-    parent = os.path.normpath(parent)
-    child = os.path.normpath(child)
-
-    if child.startswith(parent):
-        if child[len(parent):].startswith(os.sep):
-            return True
-    return False
 
 
 def get_surrounding_lines_by_char(text, char_index, lines_before=3, lines_after=3):
@@ -306,22 +288,22 @@ def get_surrounding_lines_by_char(text, char_index, lines_before=3, lines_after=
 # 以下函数仅作用于textproc的本地化内容
 
 def empty_key(value: str):
-    if SHOW_LOCALIZATION_WARNING:
+    if _settings.get().warning_enabled('SHOW_LOCALIZATION_WARNING', True):
         print(f"错误：本地化键缺失，{value}的本地化键")
 
 
 def empty_value(key: str):
-    if SHOW_LOCALIZATION_WARNING:
+    if _settings.get().warning_enabled('SHOW_LOCALIZATION_WARNING', True):
         print(f"错误：本地化值缺失，{key}的本地化值")
 
 
 def check_quotation_mark(key: str, value: str):
-    if SHOW_LOCALIZATION_WARNING:
+    if _settings.get().warning_enabled('SHOW_LOCALIZATION_WARNING', True):
         print(f"错误：本地化值引号缺失，{key}: {value}")
 
 
 def check_unclosed_quotes(key: str, value: str):
-    if SHOW_LOCALIZATION_WARNING:
+    if _settings.get().warning_enabled('SHOW_LOCALIZATION_WARNING', True):
         print(f"错误：本地化值引号未闭合，{key}: {value}")
 
 

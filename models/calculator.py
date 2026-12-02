@@ -1,46 +1,25 @@
 """
 数据计算类
 """
-import pandas as pd
 import itertools
 from collections import Counter
 
 from models.tree import BuildingInfoTree
-from constants.path import OUTPUT_PATH
+from models.excel_output import ExcelOutput
+from utils.config import RunConfig
 import utils.error as error
 
 
 class Calculator:
-    def __init__(self):
-        info_tree = BuildingInfoTree()
+    def __init__(self, config=None):
+        self.config = config or RunConfig.load()
+        with error.diagnostic_settings(self.config):
+            info_tree = BuildingInfoTree(self.config)
         self.goods_info = info_tree.goods_info
         self.pop_type_info = info_tree.obj.pop_types
 
         self.building_info_tree = info_tree.buildings_info
         self.building_output_info_list = self.__generate_building_output_info_list()
-
-        self.COLUMN_HEADERS = {
-            'input_cost': '商品投入总价值',
-            'output_cost': '商品产出总价值',
-            'workforce_population': '劳动力总人数',
-            'profit': '利润',
-            'per_capita_profit': '人均利润',
-            'per_cc_profit': '利润/建造力',
-            'rate_of_return': '回报率',
-            'wage_weight': '工资倍率',
-            'era': '时代要求',
-            'highest_tech': '最高科技要求',
-            'techs_all': '全部科技要求',
-            'unlocking_laws': '法律要求',
-            'disallowing_laws': '法律限制',
-            'unlocking_identity': '核心理念支柱要求',
-            'unlocking_principles': '原则要求'
-        }
-        self.COLUMN_GOODS = {
-            good: f"{good_info.loc_value}_{good_info.loc_key}"
-            for good, good_info in self.goods_info.items()
-        }
-        self.automation_pm_list = info_tree.automation_pm_list
 
     # ------------------------------------------------------------------------------------------
     def __generate_one_line_data_list_for_single_building(self, building) -> list:
@@ -115,7 +94,7 @@ class Calculator:
             workforce.update(pm.workforce)
             subsistence_output += pm.subsistence_output
 
-            one_line_data['pm_data'][pmg] = pm.loc_value
+            one_line_data['pm_data'][pmg] = pm
             for tech in pm.unlocking_technologies:
                 if tech.era > era:
                     era = tech.era
@@ -191,78 +170,5 @@ class Calculator:
         return [(building, self.__generate_one_line_data_list_for_single_building(building)) for building in
                 self.building_info_tree.values()]
 
-    def __transfer_dict_to_df(self, one_line_data_list, building):
-        name = (f"{building.display_bg.loc_value}"
-                f"_{building.loc_value}_{building.loc_key}.xlsx")
-        name = error.check_filename(name)
-        column_pmg = {pmg.loc_key: f"{pmg.loc_value}_{pmg.loc_key}"
-                      for pmg in building.pmgs}
-        colum_rename = column_pmg | self.COLUMN_HEADERS | self.COLUMN_GOODS
-        rows = []
-        for one_line_data in one_line_data_list:
-            row = one_line_data['pm_data'] | one_line_data['processed_data'] | one_line_data['other_data'] | \
-                  one_line_data['goods_data']
-            rows.append(row)
-
-        if not rows:
-            error.can_not_output(name)
-            return None
-
-        building_info_df = pd.DataFrame(rows)
-
-        for good_info in self.goods_info.values():
-            if (building_info_df[good_info.loc_key] == 0).all():
-                building_info_df.drop(good_info.loc_key, axis=1, inplace=True)
-        for key in list(self.COLUMN_HEADERS.keys())[9:]:
-            if (building_info_df[key] == '').all():
-                building_info_df.drop(key, axis=1, inplace=True)
-
-        building_info_df.rename(columns=colum_rename, inplace=True)
-        building_info_df.to_excel(
-            f"{OUTPUT_PATH}\\buildings\\{name}", index=False)
-        print(f"输出成功：{name}")
-
-    def output_every_building(self):
-        for building, one_line_data_list in self.building_output_info_list:
-            self.__transfer_dict_to_df(one_line_data_list, building)
-
-    def output_all_buildings(self):
-        name = '00_总表.xlsx'
-        rows = []
-        try:
-            max_len_pmg = max(
-                len(one_line_data['pm_data']) for building_info in self.building_output_info_list for one_line_data in
-                building_info[1])
-        except ValueError:
-            error.can_not_output(name)
-            return None
-
-        is_pmg_count_leq_4 = bool(max_len_pmg <= 4)
-        if is_pmg_count_leq_4:
-            column_4pm = ['基础', '次要', '自动化', '其他']
-            max_len_pmg = 4
-        else:
-            column_4pm = list(range(max_len_pmg))
-        for building, building_info_list in self.building_output_info_list:
-            for one_line_data in building_info_list:
-                pm_list = list(one_line_data['pm_data'].values())
-                pm_list += [''] * (max_len_pmg - len(pm_list))  # 确保list_pm等长
-                if is_pmg_count_leq_4:
-                    # 将自动化生产方式重新排序
-                    automation_pm = next((pm for pm in pm_list if pm in self.automation_pm_list), None)
-                    if automation_pm is not None:
-                        pm_list.remove(automation_pm)
-                        pm_list.insert(2, automation_pm)
-                pm_data = {column_4pm[i]: pm_list[i] for i in range(len(column_4pm))}
-                row = {'建筑组': building.display_bg.loc_value} | {
-                    '建筑': building.loc_value} | pm_data | one_line_data['processed_data'] | one_line_data[
-                          'other_data'] | one_line_data['goods_data']
-                rows.append(row)
-        summary_table_df = pd.DataFrame(rows)
-        summary_table_df.rename(columns=self.COLUMN_HEADERS | self.COLUMN_GOODS, inplace=True)
-        summary_table_df.to_excel(f"{OUTPUT_PATH}\\buildings\\{name}", index=False)
-        print(f"输出成功：{name}")
-
     def output(self):
-        self.output_every_building()
-        self.output_all_buildings()
+        ExcelOutput(self.building_output_info_list, self.goods_info, self.config.output).write()

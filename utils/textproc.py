@@ -3,14 +3,18 @@
 """
 import re
 import os
-import utils.pathproc as pp
 import utils.error as error
 import utils.read_file as rf
-from utils.config import LOCALIZATION
 from models.model import RawGameObject
 
 # 正则表达式
 OPERATOR_PATTERN = re.compile(r"(!=|\?=|<=|<|=|>=|>)")
+# Match a quoted field up to its closing quote or the end of its line.
+QUOTED_FIELD = r'"(?:\\[^\n]|[^"\\\n]|\\(?=\n|\Z))*(?:(?P<closed>")|(?=\n|\Z))'
+SCRIPT_COMMENT = re.compile(QUOTED_FIELD + r'|#[^\n]*')
+BLOCK_TOKEN = re.compile(QUOTED_FIELD + r'|[{}]')
+QUOTED_TOKEN = re.compile(QUOTED_FIELD)
+
 LOCALIZATION_PATTERN = re.compile(r"^\s+[\w\-.]+:.+", re.MULTILINE)
 LOCALIZATION_REPLACE_PATTERN = re.compile(r"\$([\w\-.]+)\$")
 
@@ -39,7 +43,7 @@ def parse_yaml_line(line):
     if len(parts) != 2:
         return '', ''
     key = parts[0].strip()
-    if key == f"l_{LOCALIZATION}":
+    if key.startswith("l_") and not parts[1].strip():
         return '', ''
     value = parts[1].strip()
     check_empty(key, 'key')
@@ -88,9 +92,9 @@ def extract_localization_blocks(yaml_content: str, localization_dict=None) -> di
     return localization_dict
 
 
-def get_localization_dict() -> dict:
+def get_localization_dict(files) -> dict:
     localization_dict = {}
-    localization_paths_list = pp.get_file_paths('localization')
+    localization_paths_list = files.paths('localization')
     for localization_path in localization_paths_list:
         text = rf.read_file_with_encoding(localization_path)
         extract_localization_blocks(text, localization_dict)
@@ -151,25 +155,17 @@ def parse_text_block(start: int, text: str, file_path=None) -> tuple:
         :param _start: 开始位置
         :return: 花括号内的内容和新的起始位置
         """
-        stack = []
-        for k in range(_start, len_text):
-            if text[k] == '{':
-                stack.append(k)
-            elif text[k] == '}':
-                stack.pop()
-                if not stack:
-                    return " " + text[_start + 1:k], k + 1  # 不包括两端的括号
+        depth = 0
+        for token in BLOCK_TOKEN.finditer(text, _start):
+            char = token.group()
+            if char == '{':
+                depth += 1
+            elif char == '}':
+                depth -= 1
+                if depth == 0:
+                    return " " + text[_start + 1:token.start()], token.end()
         error.check_bracket(file_path)
-        return text[_start + 1:], len_text + 1  # 如果花括号不匹配，输出后面全部的文件
-
-    def parse_quote_content(_start: int) -> tuple:  # TODO 这个函数可以强化
-        for k in range(_start + 1, len_text):  # 跳过第一个引号，只需要知道第二个引号的位置
-            if text[k] == '"':
-                return text[_start:k + 1], k + 1  # 包括两端的引号
-            elif text[k] == '\n':
-                _content = text[_start:k]  # 假定引号内容不会换行
-                error.wrong_quotes(file_path, _content)
-                return _content, k + 1
+        return text[_start + 1:], len_text + 1
 
     operator, operator_start, operator_end = find_first_operator(text, start)
     len_text = len(text)
@@ -197,13 +193,17 @@ def parse_text_block(start: int, text: str, file_path=None) -> tuple:
         content = re.search(r".*", text[first_non_space_start:len_text])
         end = first_non_space_start + content.end()
         return name, content.group(), end, text[start:end]
+    if text[first_non_space_start] == '"':
+        token = QUOTED_TOKEN.match(text, first_non_space_start)
+        value = token.group()
+        end = token.end()
+        if not token.group("closed"):
+            error.wrong_quotes(file_path, value)
+        return name, value, end, text[start:end]
     if bracket:
         bracket_start = first_non_space_start + bracket.start()
         name += f".[{text[first_non_space_start:bracket_start]}]" if text[first_non_space_start:bracket_start] else ''
         value, end = parse_bracket_content(bracket_start)
-        return name, value, end, text[start:end]
-    if first_non_space.group()[0] == '"':
-        value, end = parse_quote_content(first_non_space_start)
         return name, value, end, text[start:end]
     second_non_space = re.search(r"\S+", text[first_non_space_end:len_text])
     if second_non_space is None:
@@ -211,7 +211,8 @@ def parse_text_block(start: int, text: str, file_path=None) -> tuple:
     second_non_space_start = first_non_space_end + second_non_space.start()
     if second_non_space.group()[0] == '{':
         name += f".[{first_non_space.group()}]"
-        return name, *parse_bracket_content(second_non_space_start)
+        value, end = parse_bracket_content(second_non_space_start)
+        return name, value, end, text[start:end]
     return name, first_non_space.group(), second_non_space_start, text[start:second_non_space_start]
 
 
@@ -229,7 +230,7 @@ def convert_text_into_game_object_dict(text: str, blocks_dict, logic_keys_dict, 
         blocks_dict = {}
     if logic_keys_dict is None:
         logic_keys_dict = {logic_key: -1 for logic_key in LIST_LOGIC_KEYS}
-    text = re.sub(r"#.*$", '', text, flags=re.MULTILINE)
+    text = SCRIPT_COMMENT.sub(lambda token: '' if token.group().startswith('#') else token.group(), text)
     start = 0
     while start < len(text):
         key, value, start, raw_text = parse_text_block(start, text, file_path)
@@ -280,17 +281,16 @@ def convert_block_into_dict(text: str, path=None) -> dict:
     return blocks_dict
 
 
-def convert_path_to_game_objects_dict(path: str, override=True) -> dict:
+def convert_path_to_game_objects_dict(paths, override=True) -> dict:
     """
     将文本分割成不同的部分，并存储在字典中
     :param path: 待处理的路径
     :param override: 重复的value是否覆盖
     :return: block名称和内容的字典
     """
-    list_file_paths = pp.get_file_paths(path)  # 获取所有的路径
     game_objects_dict = {}
     logic_keys_dict = {logic_key: -1 for logic_key in LIST_LOGIC_KEYS}
-    for file_path in list_file_paths:  # 对文件分别进行处理，以防止格式错误造成污染
+    for file_path in map(str, paths):  # 对文件分别进行处理，以防止格式错误造成污染
         if not file_path.endswith('.md'):  # 忽略info文件，这个文件的作用类似注释
             text = rf.read_file_with_encoding(file_path)
             convert_text_into_game_object_dict(text, game_objects_dict, logic_keys_dict, file_path, override)
@@ -312,7 +312,7 @@ def parse_value(value, path=None):
             return content
         if any(op in content for op in ('<', '=', '>')):  # 这里通过这三个符号判断是否能够进一步解析
             attribute_dict = convert_block_into_dict(content, path)
-            return {item: parse_value(attribute_dict[item]) for item in attribute_dict}
+            return {item: parse_value(attribute_dict[item], path) for item in attribute_dict}
         if re.search(r"\s", content) is None:
             return content
         return [convert_to_number(item) for item in re.findall(r"\S+", content)]
@@ -322,20 +322,9 @@ def parse_value(value, path=None):
     if isinstance(value, (int, float)):
         return value
     if isinstance(value, list):
-        return [parse_value(item) for item in value]
+        return [parse_value(item, path) for item in value]
     print(f"错误：parse_value，{value}")
     return {}
-
-
-def get_nested_dict_from_path(path: str, override=True) -> dict:
-    """
-    从路径获取嵌套字典
-    :param path: 路径
-    :param override: 新值是否覆盖旧值
-    :return: 嵌套字典
-    """
-    nested_dict = convert_path_to_game_objects_dict(path, override)
-    return nested_dict
 
 
 # ------------------------------------------------------------------------------------------

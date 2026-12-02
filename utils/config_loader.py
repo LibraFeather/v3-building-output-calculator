@@ -1,27 +1,21 @@
-"""
-配置文件读取函数
-"""
+"""Application paths and external JSON settings."""
 import json
 import sys
-import os
+from pathlib import Path
 
 
-def get_config_path(file_path: str) -> str:
+def application_dir() -> Path:
     if getattr(sys, 'frozen', False):
-        # 如果是打包后的程序
-        application_path = os.path.dirname(sys.executable)
-        return os.path.join(application_path, file_path)
-    else:
-        # 如果是未打包的脚本
-        application_path = os.path.dirname(os.path.abspath(__file__))
-        return os.path.join(application_path, '..', file_path)
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
 
 
-def open_json(file_path: str):
+def read_object(path: Path) -> dict:
     try:
-        with open(get_config_path(file_path), 'r') as file:
-            return json.load(file)
-    except FileNotFoundError:
-        print(f"错误：找不到{file_path}")
-    except json.decoder.JSONDecodeError:
-        print(f"错误：文件无法解析，{file_path}")
+        value = json.loads(path.read_text(encoding='utf-8-sig'))
+        if isinstance(value, dict):
+            return value
+        print(f"错误：配置应为对象，{path}")
+    except (OSError, UnicodeError, ValueError) as exc:
+        print(f"错误：无法读取 {path}，{exc}")
+    return {}
