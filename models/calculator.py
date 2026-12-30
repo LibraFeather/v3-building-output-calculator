@@ -140,7 +140,10 @@ class Calculator:
         workforce = one_line_data['raw_data']['workforce']
         subsistence_output = one_line_data['raw_data']['subsistence_output']
 
-        input_cost = sum(goods_input[good] * self.goods_info[good].cost for good in goods_input)
+        # Net quantities cannot recover input costs when the same good is also produced.
+        input_costs = {good: amount * self.goods_info[good].cost for good, amount in goods_input.items()}
+        one_line_data['input_costs'] = input_costs
+        input_cost = sum(input_costs.values())
         output_cost = sum(goods_output[good] * self.goods_info[good].cost for good in goods_output)
         workforce_population = sum(workforce.values())
         profit = (output_cost - input_cost

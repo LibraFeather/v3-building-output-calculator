@@ -59,6 +59,51 @@ class SourceEdges(unittest.TestCase):
             self.assertEqual(record['profit_profit'], 4)
         self.assertIn('make', detail.values())
 
+    def test_input_shares_use_gross_costs_and_adjusted_prices_in_both_tables(self):
+        self.config.prices = {'steel': 2}
+        self.fixture('goods', 'steel = { cost = 3 } tools = { cost = 2 } product = { cost = 5 }')
+        self.fixture('production_method_groups', 'profit = { production_methods = { mixed single empty } }')
+        self.fixture('production_methods', """
+            mixed = { building_modifiers = { workforce_scaled = {
+                goods_input_steel_add = 2 goods_output_steel_add = 2
+                goods_input_tools_add = 4 goods_output_product_add = 5 } } }
+            single = { building_modifiers = { workforce_scaled = { goods_input_steel_add = 1 } } }
+            empty = { }
+        """)
+        steel, tools = 'steel_steel（投入占比）', 'tools_tools（投入占比）'
+        for attempt in range(2):
+            status, log = self.export()
+            self.assertEqual(status, 0, log)
+            if attempt:
+                self.assertIn('已命中计算缓存', log)
+            for pattern in ('00_*.xlsx', '*_b1.xlsx'):
+                mixed, single, empty = self.table(pattern)
+                self.assertEqual(mixed['商品投入总价值'], 20)
+                self.assertEqual(mixed['steel_steel'], 0)
+                self.assertNotIn('product_product（投入占比）', mixed)
+                self.assertIn(steel, mixed)
+                self.assertEqual((mixed[steel], mixed[tools]), (0.6, 0.4))
+                self.assertEqual((single[steel], single[tools]), (1, 0))
+                self.assertEqual((empty[steel], empty[tools]), ('Null', 'Null'))
+                book = load_workbook(next(self.config.output.glob(pattern)), read_only=True)
+                try:
+                    header, first, *_ = book.active.rows
+                    cell = first[[c.value for c in header].index(steel)]
+                    self.assertIn('%', cell.number_format)
+                finally:
+                    book.close()
+
+    def test_input_shares_with_nonpositive_total(self):
+        self.fixture('production_methods', """
+            make = { building_modifiers = { workforce_scaled = { goods_input_profit_add = 3 } } }
+        """)
+        for price in (0, -1):
+            self.config.prices = {'profit': price}
+            self.assertEqual(self.export()[0], 0)
+            for pattern in ('00_*.xlsx', '*_b1.xlsx'):
+                row, = self.table(pattern)
+                self.assertEqual(row.get('profit_profit（投入占比）'), 'Null')
+
     def test_repeated_groups_and_methods_do_not_multiply_rows(self):
         self.fixture('buildings', 'b1 = { building_group = bg production_method_groups = { profit profit } }')
         self.fixture('production_method_groups', 'profit = { production_methods = { make make alt } }')
