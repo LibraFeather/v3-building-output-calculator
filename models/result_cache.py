@@ -21,7 +21,7 @@ from utils.pathproc import GameFiles
 
 
 # Bump when calculation semantics, the stored fields or their decoding change.
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 Method = namedtuple('Method', 'loc_key loc_value unlocking_principles details')
 Group = namedtuple('Group', 'loc_key loc_value pms')
 Building = namedtuple('Building', 'loc_key loc_value display_bg pmgs')

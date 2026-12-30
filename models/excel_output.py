@@ -60,12 +60,12 @@ def summary_methods(groups, labels, wide):
     return slots
 
 
-def column_titles(objects, reserved, kind):
+def column_titles(objects, reserved, kind, suffix=''):
     """Produce unique display headers even when different data types share a Mod key."""
     taken = set(reserved)
     titles = {}
     for obj in objects:
-        base = f"{obj.loc_value}_{obj.loc_key}"
+        base = f"{obj.loc_value}_{obj.loc_key}{suffix}"
         title = base
         if title in taken:
             title = f"{base}（{kind}）"
@@ -78,7 +78,8 @@ def column_titles(objects, reserved, kind):
     return titles
 
 
-def write_sheet(path, headers, rows, count):
+def write_sheet(path, headers, rows, count, input_columns):
+    headers = [*headers, *input_columns.values()]
     if count >= 1048576 or len(headers) > 16384:
         raise ValueError(f"超过 Excel 单表容量（{count} 行数据，{len(headers)} 列）")
     book = Workbook(write_only=True)
@@ -96,7 +97,16 @@ def write_sheet(path, headers, rows, count):
         header_cells.append(cell)
     try:
         sheet.append(header_cells)
-        for values in rows:
+        for values, costs, total in rows:
+            # Non-finite totals have already been converted to text by excel_value.
+            valid = isinstance(total, (int, float)) and total > 0
+            for key in input_columns:
+                if valid:
+                    cell = WriteOnlyCell(sheet, value=excel_value(costs.get(key, 0) / total))
+                    cell.number_format = '0.00%'
+                    values.append(cell)
+                else:
+                    values.append('Null')
             sheet.append(values)
         # Own the file handle so that failed ZIP writes cannot lock it on Windows.
         with path.open('wb') as target:
@@ -116,9 +126,11 @@ def write_sheet(path, headers, rows, count):
 class SummaryRows:
     """Spool compact rows until the final method layout and optional columns are known."""
 
-    def __init__(self, spool, goods):
+    def __init__(self, spool, goods, input_titles):
         self.spool = spool
         self.goods = goods
+        self.input_titles = input_titles
+        self.used_inputs = set()
         self.buildings = []
         self.max_groups = 0
         self.narrow_slots = set()
@@ -131,9 +143,10 @@ class SummaryRows:
         if len(labels) <= 4:
             self.narrow_slots.update(summary_methods(building.pmgs, labels, False))
 
-    def append(self, labels, metrics, goods):
+    def append(self, labels, metrics, goods, costs):
         self.metrics.update(metrics)
-        record = [len(self.buildings) - 1, labels, metrics, goods]
+        self.used_inputs.update(costs)
+        record = [len(self.buildings) - 1, labels, metrics, goods, costs]
         self.spool.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
         self.count += 1
 
@@ -147,19 +160,23 @@ class SummaryRows:
         def rows():
             self.spool.seek(0)
             for line in self.spool:
-                index, labels, metrics, goods = json.loads(line)
+                index, labels, metrics, goods, costs = json.loads(line)
                 building, name = self.buildings[index]
                 methods = summary_methods(building.pmgs, labels, wide)
-                yield [building.display_bg.loc_value, name, *(methods.get(k) for k in slots),
-                       *(metrics.get(k) for k in metric_keys), *(goods.get(k, 0) for k in self.goods)]
+                values = [building.display_bg.loc_value, name, *(methods.get(k) for k in slots),
+                          *(metrics.get(k) for k in metric_keys), *(goods.get(k, 0) for k in self.goods)]
+                yield values, costs, metrics['input_cost']
 
-        write_sheet(path, headers, rows(), self.count)
+        inputs = {k: title for k, title in self.input_titles.items() if k in self.used_inputs}
+        write_sheet(path, headers, rows(), self.count, inputs)
 
 
 class ExcelOutput:
     def __init__(self, buildings, goods, directory):
         self.buildings = list(buildings)  # Building metadata and lazy row iterators.
         self.goods = column_titles(goods.values(), COLUMN_HEADERS.values(), "商品")
+        reserved = set(self.goods.values()) | set(COLUMN_HEADERS.values())
+        self.input_titles = column_titles(goods.values(), reserved, "投入", "（投入占比）")
         self.directory = Path(directory)
 
     def write(self):
@@ -173,7 +190,7 @@ class ExcelOutput:
         filename = '00_总表.xlsx'
         try:
             with TemporaryFile(mode='w+t', encoding='utf-8', dir=self.directory) as spool:
-                summary = SummaryRows(spool, self.goods)
+                summary = SummaryRows(spool, self.goods, self.input_titles)
                 for building, rows in self.buildings:
                     name = building.loc_value
                     if counts[name] > 1:
@@ -194,10 +211,12 @@ class ExcelOutput:
         return not self.failed
 
     def _write_building(self, building, rows, name, summary):
-        group_titles = column_titles(building.pmgs, set(self.goods.values()) | set(COLUMN_HEADERS.values()), "生产方式组")
+        reserved = set(self.goods.values()) | set(COLUMN_HEADERS.values()) | set(self.input_titles.values())
+        group_titles = column_titles(building.pmgs, reserved, "生产方式组")
         duplicates = {g.loc_key: Counter(pm.loc_value for pm in g.pms) for g in building.pmgs}
         detail = []
         used_goods = set()
+        used_inputs = set()
         metric_keys = set()
         for row in rows:
             methods = {}
@@ -209,13 +228,15 @@ class ExcelOutput:
                 summary.start_building(building, name, labels)
             metrics = {k: excel_value(v) for k, v in (table_metrics(row) | row['other_data']).items()}
             goods = {k: excel_value(v) for k, v in row['goods_data'].items() if v != 0}
-            summary.append(labels, metrics, goods)
+            costs = row['input_costs']
+            summary.append(labels, metrics, goods, costs)
             used_goods.update(goods)
+            used_inputs.update(costs)
             metric_keys.update(row['processed_data'])
             metric_keys.update(k for k in row['other_data'] if metrics[k] not in ('', None))
             values = {COLUMN_HEADERS[key]: value for key, value in metrics.items()}
             values.update((self.goods[key], value) for key, value in goods.items())
-            detail.append(methods | values)
+            detail.append((methods | values, costs))
         file_label = building.loc_value if len(building.loc_value) <= 50 else 'dummy'
         filename = error.check_filename(f"{building.display_bg.loc_value}_{file_label}_{building.loc_key}.xlsx")
         if not detail:
@@ -223,12 +244,14 @@ class ExcelOutput:
             return
         fixed_columns = [*group_titles.values(), *(COLUMN_HEADERS[k] for k in COLUMN_HEADERS if k in metric_keys)]
         goods_columns = [title for k, title in self.goods.items() if k in used_goods]
+        inputs = {k: title for k, title in self.input_titles.items() if k in used_inputs}
 
         def values():
-            for record in detail:
-                yield [*(record.get(k) for k in fixed_columns), *(record.get(k, 0) for k in goods_columns)]
+            for record, costs in detail:
+                row = [*(record.get(k) for k in fixed_columns), *(record.get(k, 0) for k in goods_columns)]
+                yield row, costs, record[COLUMN_HEADERS['input_cost']]
 
-        self._write(filename, lambda path: write_sheet(path, fixed_columns + goods_columns, values(), len(detail)))
+        self._write(filename, lambda path: write_sheet(path, fixed_columns + goods_columns, values(), len(detail), inputs))
 
     def _write(self, filename, save):
         target = self.directory / filename
